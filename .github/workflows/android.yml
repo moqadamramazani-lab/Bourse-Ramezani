@@ -12,7 +12,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup Java
@@ -28,17 +28,13 @@ jobs:
 
       - name: Extract project
         run: |
-          ZIP_FILE=$(find . -type f \( \
-            -name 'Bourse-Ramezani-Android-Project.zip' -o \
-            -name 'Bourse-Ramezani-Android-Starter*.zip' \
-          \) | head -n 1)
+          ZIP_FILE="Bourse-Ramezani-Android-Project.zip"
 
-          if [ -z "$ZIP_FILE" ]; then
+          if [ ! -f "$ZIP_FILE" ]; then
             echo "Project ZIP not found!"
             exit 1
           fi
 
-          echo "Found project: $ZIP_FILE"
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
@@ -54,7 +50,6 @@ jobs:
           fi
 
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project: $PROJECT_DIR"
 
       - name: Fix Java Kotlin Compatibility
         run: |
@@ -75,18 +70,17 @@ jobs:
           }
           EOF
 
-      - name: Create Bourse Dashboard
+      - name: Create Bourse Ramezani App
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
+
           cat > "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani/MainActivity.kt" <<'KOTLIN'
           package ir.bourse.ramezani
 
           import android.app.Activity
+          import android.app.AlertDialog
           import android.os.Bundle
           import android.graphics.Color
-          import android.graphics.Paint
-          import android.graphics.Canvas
-          import android.graphics.Path
           import android.graphics.Typeface
           import android.graphics.drawable.GradientDrawable
           import android.view.Gravity
@@ -94,65 +88,316 @@ jobs:
           import android.widget.*
 
           class MainActivity : Activity() {
+
               private val bg = Color.rgb(12, 19, 30)
               private val panel = Color.rgb(25, 36, 52)
               private val green = Color.rgb(47, 205, 145)
               private val white = Color.WHITE
               private val muted = Color.rgb(155, 171, 190)
 
-              private fun dp(v: Int): Int =
+              private lateinit var content: LinearLayout
+              private lateinit var prefs: android.content.SharedPreferences
+
+              private var symbols = mutableListOf<String>()
+              private var selected = "وبشهر"
+              private var currentPage = "خانه"
+
+              private fun dp(v: Int) =
                   (v * resources.displayMetrics.density).toInt()
 
-              private fun shape(color: Int, radius: Int = 16): GradientDrawable {
-                  return GradientDrawable().apply {
+              private fun shape(color: Int, radius: Int = 14) =
+                  GradientDrawable().apply {
                       setColor(color)
                       cornerRadius = dp(radius).toFloat()
                   }
+
+              private fun saveData() {
+                  prefs.edit()
+                      .putString("symbols", symbols.joinToString("|"))
+                      .putString("selected", selected)
+                      .apply()
+              }
+
+              private fun loadData() {
+                  val saved = prefs.getString("symbols", null)
+                  symbols = if (saved.isNullOrBlank()) {
+                      mutableListOf("وبشهر", "فولاد", "فملی")
+                  } else {
+                      saved.split("|").filter { it.isNotBlank() }.toMutableList()
+                  }
+
+                  selected = prefs.getString("selected", "وبشهر") ?: "وبشهر"
+
+                  if (symbols.isEmpty()) {
+                      symbols.add("وبشهر")
+                      selected = "وبشهر"
+                  }
+
+                  if (!symbols.contains(selected)) selected = symbols.first()
+                  saveData()
               }
 
               private fun text(
                   value: String,
-                  size: Float,
+                  size: Float = 14f,
                   color: Int = white,
                   bold: Boolean = false
-              ): TextView {
-                  return TextView(this).apply {
-                      text = value
-                      textSize = size
-                      setTextColor(color)
-                      gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-                      if (bold) setTypeface(null, Typeface.BOLD)
-                  }
+              ) = TextView(this).apply {
+                  text = value
+                  textSize = size
+                  setTextColor(color)
+                  gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+                  if (bold) setTypeface(null, Typeface.BOLD)
               }
 
-              private fun card(): LinearLayout {
-                  return LinearLayout(this).apply {
+              private fun card(): LinearLayout =
+                  LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       layoutDirection = View.LAYOUT_DIRECTION_RTL
-                      setPadding(dp(15), dp(13), dp(15), dp(13))
+                      setPadding(dp(15), dp(12), dp(15), dp(12))
                       background = shape(panel)
                   }
+
+              private fun gap(parent: LinearLayout, height: Int = 10) {
+                  parent.addView(View(this),
+                      LinearLayout.LayoutParams(1, dp(height)))
               }
 
-              private fun addGap(parent: LinearLayout, height: Int = 12) {
-                  parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+              private fun button(
+                  label: String,
+                  action: () -> Unit
+              ): TextView =
+                  TextView(this).apply {
+                      text = label
+                      textSize = 13f
+                      gravity = Gravity.CENTER
+                      setTextColor(white)
+                      setPadding(dp(13), dp(10), dp(13), dp(10))
+                      background = shape(Color.rgb(38, 63, 76), 12)
+                      setOnClickListener { action() }
+                  }
+
+              private fun title(value: String) {
+                  content.addView(text(value, 21f, green, true))
+                  gap(content, 14)
               }
 
-              private fun addSection(parent: LinearLayout, title: String, more: String = "") {
-                  val row = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
+              private fun showHome() {
+                  content.removeAllViews()
+                  title("داشبورد بورس رمضانی")
+
+                  val welcome = card()
+                  welcome.addView(text("سلام، به بورس رمضانی خوش آمدی", 16f, white, true))
+                  gap(welcome, 6)
+                  welcome.addView(text("دستیار تحلیل بازار سرمایه ایران", 12f, muted))
+                  content.addView(welcome)
+                  gap(content, 18)
+
+                  content.addView(text("نمای کلی بازار", 17f, white, true))
+                  gap(content, 8)
+
+                  val indices = card()
+                  indices.addView(text("شاخص کل", 13f, muted))
+                  gap(indices, 5)
+                  indices.addView(text("در انتظار اتصال داده واقعی", 14f, white, true))
+                  gap(indices, 12)
+                  indices.addView(text("شاخص هم‌وزن", 13f, muted))
+                  gap(indices, 5)
+                  indices.addView(text("در انتظار اتصال داده واقعی", 14f, white, true))
+                  content.addView(indices)
+                  gap(content, 16)
+
+                  content.addView(text("نماد منتخب شما", 17f, white, true))
+                  gap(content, 8)
+
+                  val stock = card()
+                  stock.addView(text(selected, 22f, green, true))
+                  gap(stock, 6)
+                  stock.addView(text("قیمت و تحلیل پس از اتصال اطلاعات بازار نمایش داده می‌شود.", 12f, muted))
+                  content.addView(stock)
+                  gap(content, 16)
+
+                  content.addView(text("جریان نقدینگی", 17f, white, true))
+                  gap(content, 8)
+
+                  val cash = card()
+                  cash.addView(text("ورود و خروج پول حقیقی", 14f, white, true))
+                  gap(cash, 5)
+                  cash.addView(text("در انتظار اتصال به داده‌های بورس", 12f, muted))
+                  content.addView(cash)
+              }
+
+              private fun showWatchlist() {
+                  content.removeAllViews()
+                  title("دیده‌بان نمادها")
+
+                  content.addView(text("نمادهای خود را مدیریت کن", 13f, muted))
+                  gap(content, 12)
+
+                  content.addView(button("+ افزودن نماد") {
+                      addSymbolDialog()
+                  })
+                  gap(content, 15)
+
+                  symbols.toList().forEach { symbol ->
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          layoutDirection = View.LAYOUT_DIRECTION_RTL
+                          setPadding(dp(12), dp(10), dp(12), dp(10))
+                          background = shape(panel)
+                      }
+
+                      val info = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                      }
+
+                      info.addView(text(symbol, 16f, white, true))
+                      info.addView(
+                          text(
+                              if (symbol == selected) "نماد اصلی شما" else "نماد دیده‌بان",
+                              11f,
+                              if (symbol == selected) green else muted
+                          )
+                      )
+
+                      row.addView(info,
+                          LinearLayout.LayoutParams(0, dp(48), 1f))
+
+                      row.addView(button(
+                          if (symbol == selected) "منتخب" else "انتخاب"
+                      ) {
+                          selected = symbol
+                          saveData()
+                          showWatchlist()
+                      })
+
+                      val remove = TextView(this).apply {
+                          text = "حذف"
+                          textSize = 12f
+                          setTextColor(Color.rgb(255, 110, 110))
+                          gravity = Gravity.CENTER
+                          setPadding(dp(10), dp(10), dp(10), dp(10))
+                          setOnClickListener {
+                              removeSymbol(symbol)
+                          }
+                      }
+
+                      row.addView(remove)
+                      content.addView(row)
+                      gap(content, 8)
                   }
-                  row.addView(text(title, 17f, white, true),
-                      LinearLayout.LayoutParams(0, dp(36), 1f))
-                  if (more.isNotEmpty()) {
-                      row.addView(text(more, 11f, green))
+              }
+
+              private fun addSymbolDialog() {
+                  val input = EditText(this).apply {
+                      hint = "مثلاً فولاد"
+                      setSingleLine(true)
                   }
-                  parent.addView(row)
+
+                  AlertDialog.Builder(this)
+                      .setTitle("افزودن نماد جدید")
+                      .setView(input)
+                      .setPositiveButton("افزودن") { _, _ ->
+                          val value = input.text.toString()
+                              .trim().replace(" ", "")
+
+                          if (value.isNotEmpty() &&
+                              !symbols.contains(value)) {
+                              symbols.add(value)
+                              saveData()
+                              showWatchlist()
+                          } else if (symbols.contains(value)) {
+                              Toast.makeText(
+                                  this, "این نماد قبلاً اضافه شده",
+                                  Toast.LENGTH_SHORT
+                              ).show()
+                          }
+                      }
+                      .setNegativeButton("انصراف", null)
+                      .show()
+              }
+
+              private fun removeSymbol(symbol: String) {
+                  if (symbols.size <= 1) {
+                      Toast.makeText(
+                          this, "حداقل یک نماد باید باقی بماند",
+                          Toast.LENGTH_SHORT
+                      ).show()
+                      return
+                  }
+
+                  AlertDialog.Builder(this)
+                      .setTitle("حذف نماد")
+                      .setMessage("نماد $symbol حذف شود؟")
+                      .setPositiveButton("حذف") { _, _ ->
+                          symbols.remove(symbol)
+                          if (selected == symbol) selected = symbols.first()
+                          saveData()
+                          showWatchlist()
+                      }
+                      .setNegativeButton("انصراف", null)
+                      .show()
+              }
+
+              private fun showAnalysis() {
+                  content.removeAllViews()
+                  title("تحلیل نماد")
+
+                  val box = card()
+                  box.addView(text("نماد منتخب: $selected", 17f, green, true))
+                  gap(box, 10)
+                  box.addView(text("نمودار قیمت", 14f, white, true))
+                  gap(box, 5)
+                  box.addView(text("پس از اتصال داده واقعی نمایش داده می‌شود.", 12f, muted))
+                  gap(box, 12)
+                  box.addView(text("حمایت و مقاومت: در انتظار داده", 12f, muted))
+                  gap(box, 8)
+                  box.addView(text("حجم و جریان نقدینگی: در انتظار داده", 12f, muted))
+                  content.addView(box)
+              }
+
+              private fun showPortfolio() {
+                  content.removeAllViews()
+                  title("سبد من")
+
+                  val box = card()
+                  box.addView(text("نماد منتخب: $selected", 17f, green, true))
+                  gap(box, 8)
+                  box.addView(text("مدیریت دارایی و ثبت خرید و فروش در مرحله بعد اضافه می‌شود.", 12f, muted))
+                  content.addView(box)
+              }
+
+              private fun showSettings() {
+                  content.removeAllViews()
+                  title("تنظیمات")
+
+                  val box = card()
+                  box.addView(text("بورس رمضانی", 17f, green, true))
+                  gap(box, 8)
+                  box.addView(text("نسخه آزمایشی", 13f, white))
+                  gap(box, 5)
+                  box.addView(text("اطلاعات بازار هنوز به سامانه متصل نشده است.", 12f, muted))
+                  content.addView(box)
+              }
+
+              private fun navigate(page: String) {
+                  currentPage = page
+                  when (page) {
+                      "خانه" -> showHome()
+                      "دیده‌بان" -> showWatchlist()
+                      "تحلیل" -> showAnalysis()
+                      "سبد من" -> showPortfolio()
+                      "تنظیمات" -> showSettings()
+                  }
               }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
+
+                  prefs = getSharedPreferences("bourse_data", MODE_PRIVATE)
+                  loadData()
+
                   window.statusBarColor = bg
                   window.navigationBarColor = bg
 
@@ -162,212 +407,54 @@ jobs:
                   }
 
                   val scroll = ScrollView(this)
-                  val page = LinearLayout(this).apply {
+
+                  content = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       layoutDirection = View.LAYOUT_DIRECTION_RTL
-                      setPadding(dp(18), dp(15), dp(18), dp(20))
+                      setPadding(dp(18), dp(18), dp(18), dp(20))
                   }
 
-                  val header = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                  }
-
-                  val brand = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                  }
-                  brand.addView(text("بورس رمضانی", 23f, green, true))
-                  brand.addView(text("دستیار هوشمند بازار سرمایه", 11f, muted))
-                  header.addView(brand, LinearLayout.LayoutParams(0, dp(55), 1f))
-
-                  val status = TextView(this).apply {
-                      text = "● آزمایشی"
-                      textSize = 11f
-                      setTextColor(green)
-                      setPadding(dp(10), dp(8), dp(10), dp(8))
-                      background = shape(Color.rgb(28, 64, 57), 20)
-                  }
-                  header.addView(status)
-                  page.addView(header)
-                  addGap(page, 18)
-
-                  val welcome = card()
-                  welcome.addView(text("فرصت‌های بازار را هوشمندانه دنبال کن", 16f, white, true))
-                  addGap(welcome, 5)
-                  welcome.addView(text("تحلیل روند، نقدینگی و شناسایی نمادهای مستعد رشد", 11f, muted))
-                  page.addView(welcome)
-                  addGap(page, 18)
-
-                  addSection(page, "نمای کلی بازار", "آخرین وضعیت")
-                  addGap(page, 8)
-
-                  val indices = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      layoutDirection = View.LAYOUT_DIRECTION_RTL
-                  }
-
-                  fun indexCard(name: String, value: String, change: String): LinearLayout {
-                      val c = card()
-                      c.addView(text(name, 12f, muted))
-                      addGap(c, 9)
-                      c.addView(text(value, 19f, white, true))
-                      addGap(c, 5)
-                      c.addView(text(change, 12f, green, true))
-                      return c
-                  }
-
-                  indices.addView(indexCard("شاخص کل", "در انتظار داده", "—"),
-                      LinearLayout.LayoutParams(0, dp(105), 1f))
-                  indices.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
-                  indices.addView(indexCard("شاخص هم‌وزن", "در انتظار داده", "—"),
-                      LinearLayout.LayoutParams(0, dp(105), 1f))
-                  page.addView(indices)
-                  addGap(page, 18)
-
-                  addSection(page, "روند بازار", "نمودار نمایشی")
-                  addGap(page, 8)
-
-                  val chart = card()
-                  chart.addView(text("نمای کلی حرکت بازار", 13f, muted))
-                  addGap(chart, 8)
-
-                  chart.addView(object : View(this) {
-                      private val linePaint = Paint(3).apply {
-                          color = green
-                          strokeWidth = dp(2).toFloat()
-                          style = Paint.Style.STROKE
-                          strokeCap = Paint.Cap.ROUND
-                      }
-                      private val fillPaint = Paint(3).apply {
-                          color = Color.argb(28, 47, 205, 145)
-                          style = Paint.Style.FILL
-                      }
-                      private val gridPaint = Paint(3).apply {
-                          color = Color.rgb(51, 66, 83)
-                          strokeWidth = dp(1).toFloat()
-                      }
-
-                      override fun onDraw(canvas: Canvas) {
-                          super.onDraw(canvas)
-                          val w = width.toFloat()
-                          val h = height.toFloat()
-
-                          for (i in 1..3) {
-                              val y = h * i / 4
-                              canvas.drawLine(0f, y, w, y, gridPaint)
-                          }
-
-                          val points = floatArrayOf(
-                              0.00f,0.72f, 0.12f,0.61f, 0.23f,0.68f,
-                              0.34f,0.40f, 0.46f,0.49f, 0.58f,0.29f,
-                              0.69f,0.43f, 0.81f,0.21f, 0.91f,0.30f,
-                              1.00f,0.12f
-                          )
-
-                          val path = Path()
-                          for (i in points.indices step 2) {
-                              val x = points[i] * w
-                              val y = points[i + 1] * h
-                              if (i == 0) path.moveTo(x, y)
-                              else path.lineTo(x, y)
-                          }
-
-                          val area = Path(path)
-                          area.lineTo(w, h)
-                          area.lineTo(0f, h)
-                          area.close()
-
-                          canvas.drawPath(area, fillPaint)
-                          canvas.drawPath(path, linePaint)
-                      }
-                  }, LinearLayout.LayoutParams(-1, dp(115)))
-
-                  page.addView(chart)
-                  addGap(page, 18)
-
-                  addSection(page, "جریان نقدینگی", "تحلیل پول حقیقی")
-                  addGap(page, 8)
-
-                  val cash = card()
-                  cash.addView(text("ورود و خروج پول حقیقی", 14f, white, true))
-                  addGap(cash, 9)
-                  cash.addView(text("پس از اتصال به داده‌های بازار نمایش داده می‌شود", 11f, muted))
-                  page.addView(cash)
-                  addGap(page, 18)
-
-                  addSection(page, "فرصت‌های برتر", "اسکنر بازار")
-                  addGap(page, 8)
-
-                  fun stockRow(symbol: String, description: String, score: String): LinearLayout {
-                      val row = LinearLayout(this).apply {
-                          orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
-                          setPadding(dp(13), dp(11), dp(13), dp(11))
-                          background = shape(panel)
-                      }
-
-                      val info = LinearLayout(this).apply {
-                          orientation = LinearLayout.VERTICAL
-                      }
-                      info.addView(text(symbol, 15f, white, true))
-                      info.addView(text(description, 10f, muted))
-                      row.addView(info, LinearLayout.LayoutParams(0, dp(48), 1f))
-
-                      val badge = TextView(this).apply {
-                          text = score
-                          textSize = 11f
-                          setTextColor(green)
-                          setPadding(dp(9), dp(7), dp(9), dp(7))
-                          background = shape(Color.rgb(28, 64, 57), 12)
-                      }
-                      row.addView(badge)
-                      return row
-                  }
-
-                  page.addView(stockRow("وبشهر", "نماد منتخب", "منتخب"))
-                  addGap(page, 7)
-                  page.addView(stockRow("نمادهای برتر", "رتبه‌بندی پس از اتصال داده", "در انتظار"))
-                  addGap(page, 18)
-
-                  addSection(page, "تحلیل میان‌مدت", "ابزار تحلیل")
-                  addGap(page, 8)
-
-                  val analysis = card()
-                  analysis.addView(text("نمودار قیمت، حجم، حمایت و مقاومت", 13f, white))
-                  addGap(analysis, 5)
-                  analysis.addView(text("محدوده ورود، حد ضرر و اهداف قیمتی پس از اتصال اطلاعات محاسبه می‌شوند.", 11f, muted))
-                  page.addView(analysis)
-
-                  addGap(page, 16)
-                  val note = text("نسخه آزمایشی • اطلاعات بازار هنوز متصل نیست", 10f, muted)
-                  note.gravity = Gravity.CENTER
-                  page.addView(note)
-
-                  scroll.addView(page)
-                  root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+                  scroll.addView(content)
+                  root.addView(scroll,
+                      LinearLayout.LayoutParams(-1, 0, 1f))
 
                   val nav = LinearLayout(this).apply {
                       orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER
                       layoutDirection = View.LAYOUT_DIRECTION_RTL
-                      setPadding(dp(5), dp(8), dp(5), dp(8))
+                      gravity = Gravity.CENTER
+                      setPadding(dp(3), dp(5), dp(3), dp(5))
                       setBackgroundColor(Color.rgb(20, 29, 42))
                   }
 
-                  val tabs = listOf("خانه", "دیده‌بان", "تحلیل", "سبد من", "تنظیمات")
-                  tabs.forEachIndexed { index, label ->
+                  val pages = listOf(
+                      "خانه", "دیده‌بان", "تحلیل", "سبد من", "تنظیمات"
+                  )
+
+                  pages.forEach { page ->
                       val item = TextView(this).apply {
-                          text = label
+                          text = page
                           textSize = 10f
                           gravity = Gravity.CENTER
-                          setTextColor(if (index == 0) green else muted)
-                          setPadding(dp(3), dp(9), dp(3), dp(9))
+                          setTextColor(if (page == "خانه") green else muted)
+                          setPadding(dp(2), dp(13), dp(2), dp(13))
+                          setOnClickListener {
+                              navigate(page)
+                              for (i in 0 until nav.childCount) {
+                                  val child = nav.getChildAt(i) as TextView
+                                  child.setTextColor(
+                                      if (child.text == page) green else muted
+                                  )
+                              }
+                          }
                       }
-                      nav.addView(item, LinearLayout.LayoutParams(0, dp(42), 1f))
+
+                      nav.addView(item,
+                          LinearLayout.LayoutParams(0, dp(46), 1f))
                   }
 
                   root.addView(nav)
                   setContentView(root)
+                  showHome()
               }
           }
           KOTLIN
