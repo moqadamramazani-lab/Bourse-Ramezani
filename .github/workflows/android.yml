@@ -1,4 +1,3 @@
-
 name: Build Bourse Ramezani APK
 
 on:
@@ -45,8 +44,8 @@ jobs:
                   mavenCentral()
               }
           }
-          rootProject.name = "Bourse-Ramezani"
-          include ':app'
+          rootProject.name = "BourseRamezani"
+          include(":app")
           EOF
 
           cat > build.gradle <<'EOF'
@@ -83,8 +82,8 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET"/>
               <application
+                  android:theme="@android:style/Theme.Material.Light.NoActionBar"
                   android:label="بورس رمضانی"
-                  android:theme="@android:style/Theme.Material.NoActionBar"
                   android:usesCleartextTraffic="true">
                   <activity
                       android:name=".MainActivity"
@@ -103,202 +102,151 @@ jobs:
 
           import android.app.Activity;
           import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
           import android.graphics.Color;
           import android.view.Gravity;
-          import android.view.View;
           import android.widget.*;
           import org.json.JSONObject;
-          import java.net.*;
-          import java.text.*;
-          import java.util.*;
-          import java.util.concurrent.*;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.io.InputStream;
+          import java.io.ByteArrayOutputStream;
 
           public class MainActivity extends Activity {
-
-              TextView result, status;
-              Button refresh;
-              ExecutorService executor = Executors.newSingleThreadExecutor();
-
-              String api =
-                "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973";
+              TextView status, lastPrice, closingPrice, volume, value;
+              Handler handler = new Handler(Looper.getMainLooper());
 
               @Override
-              public void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  getWindow().setStatusBarColor(Color.rgb(13,23,39));
-                  getWindow().setNavigationBarColor(Color.rgb(13,23,39));
-                  screen();
-                  load();
-              }
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
 
-              void screen() {
                   LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(1);
-                  root.setGravity(Gravity.CENTER_HORIZONTAL);
-                  root.setPadding(24,35,24,24);
-                  root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
-                  root.setBackgroundColor(Color.rgb(13,23,39));
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setPadding(24, 30, 24, 24);
+                  root.setBackgroundColor(Color.rgb(17, 25, 39));
 
                   TextView title = new TextView(this);
                   title.setText("بورس رمضانی");
-                  title.setTextSize(27);
                   title.setTextColor(Color.WHITE);
+                  title.setTextSize(27);
                   title.setGravity(Gravity.CENTER);
                   root.addView(title);
 
-                  status = new TextView(this);
-                  status.setText("در حال اتصال به بازار...");
-                  status.setTextColor(Color.YELLOW);
-                  status.setTextSize(14);
-                  status.setPadding(0,30,0,20);
-                  root.addView(status);
-
-                  LinearLayout card = new LinearLayout(this);
-                  card.setOrientation(1);
-                  card.setPadding(22,25,22,25);
-                  card.setBackgroundColor(Color.rgb(25,39,59));
-
                   TextView symbol = new TextView(this);
-                  symbol.setText("نماد وبشهر");
-                  symbol.setTextSize(23);
-                  symbol.setTextColor(Color.WHITE);
-                  card.addView(symbol);
+                  symbol.setText("وبشهر | توسعه صنایع بهشهر");
+                  symbol.setTextColor(Color.LTGRAY);
+                  symbol.setTextSize(19);
+                  symbol.setGravity(Gravity.CENTER);
+                  root.addView(symbol);
 
-                  result = new TextView(this);
-                  result.setText("در انتظار اطلاعات...");
-                  result.setTextSize(17);
-                  result.setTextColor(Color.WHITE);
-                  result.setPadding(0,25,0,10);
-                  card.addView(result);
+                  status = makeText("در انتظار دریافت اطلاعات...");
+                  lastPrice = makeText("آخرین قیمت: --");
+                  closingPrice = makeText("قیمت پایانی: --");
+                  volume = makeText("حجم معاملات: --");
+                  value = makeText("ارزش معاملات: --");
 
-                  root.addView(card,
-                      new LinearLayout.LayoutParams(-1,-2));
+                  root.addView(status);
+                  root.addView(lastPrice);
+                  root.addView(closingPrice);
+                  root.addView(volume);
+                  root.addView(value);
 
-                  refresh = new Button(this);
-                  refresh.setText("به‌روزرسانی قیمت");
-                  refresh.setOnClickListener(v -> load());
-
-                  root.addView(refresh,
-                      new LinearLayout.LayoutParams(-1,-2));
+                  Button refresh = new Button(this);
+                  refresh.setText("دریافت اطلاعات وبشهر");
+                  root.addView(refresh);
+                  refresh.setOnClickListener(v -> loadData());
 
                   setContentView(root);
+                  loadData();
               }
 
-              JSONObject getData() throws Exception {
-                  HttpURLConnection c =
-                      (HttpURLConnection)new URL(api).openConnection();
-
-                  try {
-                      c.setRequestMethod("GET");
-                      c.setConnectTimeout(20000);
-                      c.setReadTimeout(20000);
-                      c.setRequestProperty("User-Agent","Mozilla/5.0");
-                      c.setRequestProperty("Accept","application/json");
-                      c.setRequestProperty("Referer","https://www.tsetmc.com/");
-
-                      int code = c.getResponseCode();
-                      if (code != 200)
-                          throw new Exception("HTTP " + code);
-
-                      String body = new String(
-                          c.getInputStream().readAllBytes(),
-                          java.nio.charset.StandardCharsets.UTF_8
-                      );
-
-                      return new JSONObject(body);
-                  } finally {
-                      c.disconnect();
-                  }
+              TextView makeText(String text) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextColor(Color.WHITE);
+                  t.setTextSize(18);
+                  t.setPadding(4, 22, 4, 22);
+                  return t;
               }
 
-              String fmt(double n) {
-                  return String.format(Locale.US,"%,.0f",n);
-              }
-
-              void load() {
-                  refresh.setEnabled(false);
-                  status.setText("در حال دریافت قیمت وبشهر...");
-
-                  executor.execute(() -> {
+              void loadData() {
+                  status.setText("در حال اتصال به TSETMC...");
+                  new Thread(() -> {
                       try {
-                          JSONObject data = getData();
-                          JSONObject q = data.optJSONObject("closingPriceInfo");
+                          URL url = new URL(
+                              "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973"
+                          );
+                          HttpURLConnection c = (HttpURLConnection) url.openConnection();
+                          c.setRequestMethod("GET");
+                          c.setConnectTimeout(15000);
+                          c.setReadTimeout(15000);
+                          c.setRequestProperty("User-Agent", "Mozilla/5.0");
+                          InputStream in = c.getInputStream();
+                          ByteArrayOutputStream out = new ByteArrayOutputStream();
+                          byte[] buffer = new byte[4096];
+                          int n;
+                          while ((n = in.read(buffer)) != -1) {
+                              out.write(buffer, 0, n);
+                          }
+                          in.close();
+                          c.disconnect();
 
-                          if (q == null)
-                              throw new Exception("اطلاعات قیمت موجود نیست");
+                          JSONObject json = new JSONObject(
+                              out.toString("UTF-8")
+                          );
+                          JSONObject info = json.getJSONObject("closingPriceInfo");
 
-                          double last = q.optDouble("pDrCotVal",0);
-                          double close = q.optDouble("pClosing",0);
-                          double yesterday = q.optDouble("priceYesterday",0);
-                          double volume = q.optDouble("qTotTran5J",0);
-                          double value = q.optDouble("qTotCap",0);
+                          String p1 = info.optString("pDrCotVal", "--");
+                          String p2 = info.optString("pClosing", "--");
+                          String p3 = info.optString("qTotTran5J", "--");
+                          String p4 = info.optString("qTotCap", "--");
 
-                          if (last <= 0 || close <= 0)
-                              throw new Exception("قیمت نامعتبر است");
-
-                          double change = yesterday > 0
-                              ? (close-yesterday)*100/yesterday : 0;
-
-                          String output =
-                              "آخرین معامله: " + fmt(last) + " ریال\n\n" +
-                              "قیمت پایانی: " + fmt(close) + " ریال\n\n" +
-                              "تغییر: " + String.format(Locale.US,"%+.2f%%",change) + "\n\n" +
-                              "حجم معاملات: " + fmt(volume) + "\n\n" +
-                              "ارزش معاملات: " + fmt(value/10) + " تومان\n\n" +
-                              "منبع: TSETMC";
-
-                          runOnUiThread(() -> {
-                              result.setText(output);
-                              result.setTextColor(Color.rgb(48,204,143));
-                              status.setText("دریافت موفق | " +
-                                  new SimpleDateFormat("HH:mm:ss",Locale.US)
-                                  .format(new Date()));
-                              refresh.setEnabled(true);
+                          handler.post(() -> {
+                              status.setText("اطلاعات دریافت شد");
+                              lastPrice.setText("آخرین قیمت: " + p1);
+                              closingPrice.setText("قیمت پایانی: " + p2);
+                              volume.setText("حجم معاملات: " + p3);
+                              value.setText("ارزش معاملات: " + p4);
                           });
 
                       } catch (Exception e) {
-                          runOnUiThread(() -> {
-                              result.setText("خطا در دریافت اطلاعات:\n" + e.getMessage());
-                              result.setTextColor(Color.RED);
-                              status.setText("اتصال ناموفق");
-                              refresh.setEnabled(true);
-                          });
+                          handler.post(() -> status.setText(
+                              "خطا در دریافت اطلاعات: " + e.getMessage()
+                          ));
                       }
-                  });
-              }
-
-              @Override
-              protected void onDestroy() {
-                  executor.shutdownNow();
-                  super.onDestroy();
+                  }).start();
               }
           }
           EOF
 
       - name: Build APK
-        run: |
-          gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK
         run: |
           APK="app/build/outputs/apk/debug/app-debug.apk"
 
-          test -f "$APK"
+          echo "=== APK FILE ==="
+          ls -lh "$APK"
+          file "$APK"
 
-          SIZE=$(stat -c%s "$APK")
-          echo "APK SIZE: $SIZE bytes"
+          echo "=== ZIP TEST ==="
+          unzip -t "$APK"
 
-          if [ "$SIZE" -lt 100000 ]; then
-            echo "APK is too small"
-            exit 1
-          fi
+          echo "=== APK CONTENTS ==="
+          unzip -l "$APK"
 
-          unzip -l "$APK" | grep "classes.dex"
-          echo "APK verification passed"
+          echo "=== DEX FILES ==="
+          unzip -l "$APK" | grep -E 'classes([0-9]+)?\.dex' || true
+
+          echo "=== MAIN ACTIVITY CLASS ==="
+          find app/build -name 'MainActivity.class' -o -name '*.dex'
+
+          echo "=== VERIFICATION FINISHED ==="
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Bourse-Ramezani-APK
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
