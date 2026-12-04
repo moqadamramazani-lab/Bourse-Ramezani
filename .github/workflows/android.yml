@@ -29,10 +29,12 @@ jobs:
       - name: Extract project
         run: |
           ZIP_FILE="Bourse-Ramezani-Android-Project.zip"
+
           if [ ! -f "$ZIP_FILE" ]; then
             echo "Project ZIP not found!"
             exit 1
           fi
+
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
@@ -41,15 +43,18 @@ jobs:
           PROJECT_DIR=$(find extracted -type f \
             \( -name settings.gradle -o -name settings.gradle.kts \) \
             -printf '%h\n' | head -n 1)
+
           if [ -z "$PROJECT_DIR" ]; then
             echo "Gradle project not found!"
             exit 1
           fi
+
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
       - name: Configure Android
         run: |
           cd "$PROJECT_DIR"
+
           sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' app/src/main/AndroidManifest.xml
 
           cat >> app/build.gradle <<'EOF'
@@ -71,6 +76,7 @@ jobs:
       - name: Create Bourse Ramezani App
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
+
           cat > "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani/MainActivity.kt" <<'KOTLIN'
           package ir.bourse.ramezani
 
@@ -78,7 +84,6 @@ jobs:
           import android.os.Bundle
           import android.graphics.Color
           import android.view.Gravity
-          import android.view.View
           import android.widget.*
           import org.json.JSONObject
           import java.net.HttpURLConnection
@@ -88,8 +93,11 @@ jobs:
 
           class MainActivity : Activity() {
 
-              private val code = "7978091950964129"
-              private val api = "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/$code"
+              private val code = "13937270451301973"
+
+              private val api =
+                  "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/$code"
+
               private val executor = Executors.newSingleThreadExecutor()
 
               private lateinit var result: TextView
@@ -124,6 +132,7 @@ jobs:
                       text = "در حال اتصال به TSETMC..."
                       textSize = 15f
                       setTextColor(Color.YELLOW)
+                      gravity = Gravity.CENTER
                   }
 
                   result = TextView(this).apply {
@@ -131,11 +140,14 @@ jobs:
                       textSize = 18f
                       setTextColor(Color.WHITE)
                       setPadding(10, 30, 10, 30)
+                      gravity = Gravity.CENTER
                   }
 
                   val refresh = Button(this).apply {
                       text = "به‌روزرسانی قیمت"
-                      setOnClickListener { loadData() }
+                      setOnClickListener {
+                          loadData()
+                      }
                   }
 
                   layout.addView(title)
@@ -143,32 +155,81 @@ jobs:
                   layout.addView(status)
                   layout.addView(result)
                   layout.addView(refresh)
-                  setContentView(layout)
+
+                  val scroll = ScrollView(this)
+                  scroll.addView(layout)
+                  setContentView(scroll)
 
                   loadData()
               }
 
               private fun loadData() {
-                  status.text = "در حال دریافت اطلاعات..."
-                  executor.execute {
-                      try {
-                          val connection = URL(api).openConnection() as HttpURLConnection
-                          connection.requestMethod = "GET"
-                          connection.connectTimeout = 15000
-                          connection.readTimeout = 15000
-                          connection.setRequestProperty("User-Agent", "Mozilla/5.0")
-                          connection.setRequestProperty("Accept", "application/json")
 
-                          val response = connection.inputStream.bufferedReader().use { it.readText() }
-                          connection.disconnect()
+                  status.text = "در حال دریافت اطلاعات..."
+                  status.setTextColor(Color.YELLOW)
+
+                  result.text = "لطفاً صبر کنید..."
+
+                  executor.execute {
+
+                      var connection: HttpURLConnection? = null
+
+                      try {
+
+                          connection =
+                              URL(api).openConnection() as HttpURLConnection
+
+                          connection.requestMethod = "GET"
+                          connection.connectTimeout = 20000
+                          connection.readTimeout = 20000
+
+                          connection.setRequestProperty(
+                              "User-Agent",
+                              "Mozilla/5.0"
+                          )
+
+                          connection.setRequestProperty(
+                              "Accept",
+                              "application/json"
+                          )
+
+                          val httpCode = connection.responseCode
+
+                          val stream = if (httpCode in 200..299) {
+                              connection.inputStream
+                          } else {
+                              connection.errorStream
+                          }
+
+                          val response = stream?.bufferedReader()?.use {
+                              it.readText()
+                          } ?: ""
+
+                          if (httpCode !in 200..299) {
+                              throw Exception(
+                                  "خطای سرور HTTP: $httpCode\n$response"
+                              )
+                          }
 
                           val root = JSONObject(response)
-                          val data = root.getJSONObject("closingPriceInfo")
+
+                          val data = root.optJSONObject(
+                              "closingPriceInfo"
+                          ) ?: throw Exception(
+                              "اطلاعات قیمت در پاسخ سرور وجود ندارد"
+                          )
 
                           val last = data.optDouble("pDrCotVal", 0.0)
                           val closing = data.optDouble("pClosing", 0.0)
                           val volume = data.optDouble("qTotTran5J", 0.0)
                           val value = data.optDouble("qTotCap", 0.0)
+
+                          if (last <= 0 && closing <= 0) {
+                              throw Exception(
+                                  "قیمت معتبر از سرور دریافت نشد"
+                              )
+                          }
+
                           val number = DecimalFormat("#,###.##")
 
                           val output = """
@@ -180,21 +241,32 @@ jobs:
 
                               ارزش معاملات: ${number.format(value)} ریال
 
+                              شناسه نماد: $code
+
                               منبع: TSETMC
                           """.trimIndent()
 
                           runOnUiThread {
-                              result.text = output
+
                               status.text = "اتصال برقرار شد"
                               status.setTextColor(Color.GREEN)
+
+                              result.text = output
                           }
 
                       } catch (e: Exception) {
+
                           runOnUiThread {
-                              status.text = "خطا در اتصال"
+
+                              status.text = "خطا در دریافت اطلاعات"
                               status.setTextColor(Color.RED)
-                              result.text = "اطلاعات دریافت نشد:\n${e.message}"
+
+                              result.text =
+                                  "علت خطا:\n${e.message ?: "خطای نامشخص"}"
                           }
+
+                      } finally {
+                          connection?.disconnect()
                       }
                   }
               }
@@ -217,4 +289,3 @@ jobs:
           name: Bourse-Ramezani-APK
           path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
