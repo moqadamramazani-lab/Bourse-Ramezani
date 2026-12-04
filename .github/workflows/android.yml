@@ -1,3 +1,4 @@
+
 name: Build Bourse Ramezani APK
 
 on:
@@ -23,66 +24,33 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Extract Android Project
+      - name: Find and Extract Project
         run: |
           mkdir -p extracted
           ZIP_FILE=$(find . -type f -name 'Bourse-Ramezani-Android-Starter*.zip' | head -n 1)
+
           if [ -z "$ZIP_FILE" ]; then
-            echo "Android starter ZIP not found"
+            echo "ERROR: Android project ZIP not found"
             exit 1
           fi
-          echo "Using: $ZIP_FILE"
+
+          echo "Selected ZIP: $ZIP_FILE"
           unzip -q "$ZIP_FILE" -d extracted
 
           APP_GRADLE=$(find extracted -type f \( -path '*/app/build.gradle' -o -path '*/app/build.gradle.kts' \) | head -n 1)
+
           if [ -z "$APP_GRADLE" ]; then
-            echo "App Gradle file not found"
+            echo "ERROR: app Gradle file missing"
             find extracted -maxdepth 5 -type f
             exit 1
           fi
 
           PROJECT_DIR="${APP_GRADLE%/app/*}"
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-          echo "Project: $PROJECT_DIR"
 
-      - name: Test Webshahr Price API
-        continue-on-error: true
-        run: |
-          URL="https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973"
-          HTTP_CODE=$(curl -L --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 35 -sS \
-            -H "User-Agent: Mozilla/5.0" \
-            -H "Accept: application/json, text/plain, */*" \
-            -H "Referer: https://www.tsetmc.com/" \
-            -o tsetmc_response.json -w "%{http_code}" "$URL") || HTTP_CODE="CURL_OR_NETWORK_ERROR"
+          echo "Project found: $PROJECT_DIR"
 
-          echo "TSETMC HTTP status: $HTTP_CODE"
-          HTTP_CODE="$HTTP_CODE" python3 - <<'PY'
-          import json, os
-          from pathlib import Path
-
-          path = Path("tsetmc_response.json")
-          body = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
-          print("HTTP STATUS:", os.environ.get("HTTP_CODE", "unknown"))
-          try:
-              data = json.loads(body)
-              print("ROOT KEYS:", list(data.keys()) if isinstance(data, dict) else type(data).__name__)
-              quote = data.get("closingPriceInfo", {}) if isinstance(data, dict) else {}
-              if isinstance(quote, dict) and quote:
-                  print("LAST PRICE (pDrCotVal):", quote.get("pDrCotVal", "missing"))
-                  print("CLOSING PRICE (pClosing):", quote.get("pClosing", "missing"))
-                  print("YESTERDAY (priceYesterday):", quote.get("priceYesterday", "missing"))
-                  print("DATE (dEven):", quote.get("dEven", "missing"))
-                  print("VOLUME (qTotTran5J):", quote.get("qTotTran5J", "missing"))
-                  print("VALUE (qTotCap):", quote.get("qTotCap", "missing"))
-              else:
-                  print("closingPriceInfo object missing or empty.")
-                  print("RESPONSE PREVIEW:", json.dumps(data, ensure_ascii=False)[:3000])
-          except Exception as exc:
-              print("JSON PARSE ERROR:", repr(exc))
-              print("RESPONSE PREVIEW:", body[:3000] if body else "<empty response>")
-          PY
-
-      - name: Configure Internet Permission
+      - name: Configure Android Manifest
         run: |
           python3 - <<'PY'
           import os
@@ -90,35 +58,85 @@ jobs:
 
           path = os.environ["PROJECT_DIR"] + "/app/src/main/AndroidManifest.xml"
           ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
+
           tree = ET.parse(path)
           root = tree.getroot()
-          key = "{http://schemas.android.com/apk/res/android}name"
-          if not any(e.tag == "uses-permission" and e.get(key) == "android.permission.INTERNET" for e in root):
-              permission = ET.Element("uses-permission")
-              permission.set(key, "android.permission.INTERNET")
-              root.insert(0, permission)
+          A = "{http://schemas.android.com/apk/res/android}"
+
+          if not any(
+              p.get(A+"name") == "android.permission.INTERNET"
+              for p in root.findall("uses-permission")
+          ):
+              p = ET.Element("uses-permission")
+              p.set(A+"name", "android.permission.INTERNET")
+              root.insert(0, p)
+
+          app = root.find("application")
+          if app is None:
+              raise Exception("Application tag missing")
+
+          app.set(A+"usesCleartextTraffic", "true")
+
+          launcher = None
+          for activity in app.findall("activity"):
+              for filt in activity.findall("intent-filter"):
+                  actions = [x.get(A+"name") for x in filt.findall("action")]
+                  categories = [x.get(A+"name") for x in filt.findall("category")]
+
+                  if (
+                      "android.intent.action.MAIN" in actions
+                      and "android.intent.category.LAUNCHER" in categories
+                  ):
+                      launcher = activity
+                      break
+              if launcher is not None:
+                  break
+
+          if launcher is None:
+              raise Exception("Launcher activity not found")
+
+          launcher.set(A+"name", "ir.bourse.ramezani.MainActivity")
+          launcher.set(A+"exported", "true")
+
           tree.write(path, encoding="utf-8", xml_declaration=True)
-          print("Internet permission ready")
+          print("Manifest configured")
           PY
 
-      - name: Create Bourse Ramezani App
+      - name: Test Webshahr API
+        run: |
+          URL="https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973"
+
+          curl -fLsS --retry 2 \
+            -H "User-Agent: Mozilla/5.0" \
+            -H "Referer: https://www.tsetmc.com/" \
+            "$URL" -o response.json
+
+          python3 - <<'PY'
+          import json
+          with open("response.json", encoding="utf-8") as f:
+              data = json.load(f)
+          q = data.get("closingPriceInfo", {})
+          print("Webshahr last:", q.get("pDrCotVal"))
+          print("Webshahr close:", q.get("pClosing"))
+          if not q.get("pDrCotVal"):
+              raise Exception("Price missing")
+          PY
+
+      - name: Create MainActivity
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
+
           cat > "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani/MainActivity.kt" <<'KOTLIN'
           package ir.bourse.ramezani
 
           import android.app.Activity
           import android.os.Bundle
           import android.graphics.Color
-          import android.graphics.Typeface
           import android.view.Gravity
-          import android.view.View
           import android.widget.*
-          import org.json.JSONArray
           import org.json.JSONObject
-          import java.net.HttpURLConnection
           import java.net.URL
-          import java.net.URLEncoder
+          import java.net.HttpURLConnection
           import java.text.SimpleDateFormat
           import java.util.Date
           import java.util.Locale
@@ -126,398 +144,183 @@ jobs:
 
           class MainActivity : Activity() {
 
-              private val api = "https://cdn.tsetmc.com/api"
               private val executor = Executors.newSingleThreadExecutor()
-              private val symbols = mutableListOf(Symbol("وبشهر", "13937270451301973"))
-              private val cards = mutableMapOf<String, LinearLayout>()
-              private lateinit var marketBox: TextView
-              private lateinit var marketStatus: TextView
-              private lateinit var symbolBox: LinearLayout
+              private val api = "https://cdn.tsetmc.com/api"
+              private lateinit var result: TextView
               private lateinit var status: TextView
-              private lateinit var search: EditText
-              private lateinit var refreshButton: Button
-
-              private val background = Color.rgb(13, 23, 39)
-              private val surface = Color.rgb(25, 39, 59)
-              private val surface2 = Color.rgb(32, 49, 72)
-              private val textMain = Color.rgb(245, 248, 252)
-              private val textMuted = Color.rgb(166, 183, 204)
-              private val green = Color.rgb(48, 204, 143)
-              private val red = Color.rgb(247, 104, 112)
-              private val blue = Color.rgb(91, 157, 245)
-
-              data class Symbol(val name: String, val code: String)
+              private lateinit var refresh: Button
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-                  window.statusBarColor = background
-                  window.navigationBarColor = background
-                  buildScreen()
-                  refreshAll()
+                  window.statusBarColor = Color.rgb(13,23,39)
+                  window.navigationBarColor = Color.rgb(13,23,39)
+                  createScreen()
+                  loadPrice()
               }
 
-              private fun buildScreen() {
+              private fun createScreen() {
                   val root = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(background)
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(24,30,24,24)
+                      setBackgroundColor(Color.rgb(13,23,39))
                   }
 
-                  val header = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(20), dp(18), dp(20), dp(14))
+                  val title = TextView(this).apply {
+                      text = "بورس رمضانی"
+                      textSize = 26f
+                      setTextColor(Color.WHITE)
+                      gravity = Gravity.CENTER
+                      setPadding(0,20,0,12)
                   }
-                  val brand = label("بورس رمضانی", 25f, true, textMain)
-                  header.addView(brand)
-                  header.addView(label("داشبورد بازار سرمایه | داده‌های TSETMC", 12f, false, textMuted))
-                  root.addView(header)
+                  root.addView(title)
 
-                  val scroll = ScrollView(this)
-                  val content = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(14), dp(4), dp(14), dp(24))
-                  }
-                  scroll.addView(content)
-                  root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-
-                  content.addView(sectionTitle("نمای کلی بازار"))
-                  val marketCard = panel()
-                  marketStatus = label("در حال اتصال به TSETMC…", 13f, false, textMuted)
-                  marketBox = label("شاخص کل: —\nشاخص هم‌وزن: —\nارزش بازار: —", 15f, true, textMain)
-                  marketCard.addView(marketStatus)
-                  marketCard.addView(marketBox)
-                  content.addView(marketCard)
-
-                  refreshButton = Button(this).apply {
-                      text = "به‌روزرسانی اطلاعات"
-                      isAllCaps = false
-                      setOnClickListener { refreshAll() }
-                  }
-                  content.addView(refreshButton, LinearLayout.LayoutParams(-1, dp(52)))
-
-                  content.addView(sectionTitle("نمادهای منتخب"))
-                  val searchRow = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      gravity = Gravity.CENTER_VERTICAL
-                  }
-                  search = EditText(this).apply {
-                      hint = "جست‌وجوی نماد؛ مثل فولاد"
-                      setTextColor(textMain)
-                      setHintTextColor(textMuted)
-                      singleLine = true
+                  val subtitle = TextView(this).apply {
+                      text = "داشبورد اطلاعات بازار سرمایه"
                       textSize = 14f
+                      setTextColor(Color.LTGRAY)
                   }
-                  searchRow.addView(search, LinearLayout.LayoutParams(0, dp(52), 1f))
-                  val add = Button(this).apply {
-                      text = "افزودن"
+                  root.addView(subtitle)
+
+                  status = TextView(this).apply {
+                      text = "در حال اتصال به TSETMC..."
+                      textSize = 14f
+                      setTextColor(Color.YELLOW)
+                      setPadding(0,30,0,15)
+                  }
+                  root.addView(status)
+
+                  val card = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(20,20,20,20)
+                      setBackgroundColor(Color.rgb(25,39,59))
+                  }
+
+                  val symbol = TextView(this).apply {
+                      text = "وبشهر"
+                      textSize = 22f
+                      setTextColor(Color.WHITE)
+                      setPadding(0,0,0,15)
+                  }
+                  card.addView(symbol)
+
+                  result = TextView(this).apply {
+                      text = "در انتظار دریافت قیمت..."
+                      textSize = 17f
+                      setTextColor(Color.WHITE)
+                      setLineSpacing(10f,1f)
+                  }
+                  card.addView(result)
+                  root.addView(card, LinearLayout.LayoutParams(-1,-2))
+
+                  refresh = Button(this).apply {
+                      text = "به‌روزرسانی قیمت"
                       isAllCaps = false
-                      setOnClickListener { searchSymbol(search.text.toString().trim()) }
+                      setOnClickListener { loadPrice() }
                   }
-                  searchRow.addView(add)
-                  content.addView(searchRow)
-
-                  status = label("اطلاعات هر نماد جداگانه دریافت می‌شود.", 12f, false, textMuted)
-                  content.addView(status)
-                  symbolBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-                  content.addView(symbolBox)
-
-                  content.addView(sectionTitle("روش تحلیل"))
-                  val note = panel()
-                  note.addView(label("رتبه‌بندی نقدینگی، قدرت خریدار، ورود و خروج پول حقیقی و محدوده‌های معاملاتی در مراحل بعدی به داده‌های تأییدشده متصل می‌شوند.", 13f, false, textMuted))
-                  content.addView(note)
+                  root.addView(refresh, LinearLayout.LayoutParams(-1,-2))
 
                   setContentView(root)
-                  renderSymbols()
               }
 
-              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+              private fun getData(): JSONObject {
+                  val url = URL("$api/ClosingPrice/GetClosingPriceInfo/13937270451301973")
+                  val c = url.openConnection() as HttpURLConnection
 
-              private fun label(value: String, size: Float, bold: Boolean, color: Int): TextView {
-                  return TextView(this).apply {
-                      text = value
-                      textSize = size
-                      setTextColor(color)
-                      setPadding(dp(3), dp(6), dp(3), dp(6))
-                      if (bold) typeface = Typeface.DEFAULT_BOLD
-                  }
-              }
-
-              private fun sectionTitle(value: String): TextView =
-                  label(value, 18f, true, textMain).apply {
-                      setPadding(dp(3), dp(18), dp(3), dp(9))
-                  }
-
-              private fun panel(): LinearLayout =
-                  LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(dp(15), dp(12), dp(15), dp(12))
-                      setBackgroundColor(surface)
-                      val p = layoutParams
-                      if (p != null) p.width = -1
-                  }
-
-              private fun fmt(value: Double): String =
-                  String.format(Locale.US, "%,.0f", value)
-
-              private fun fmtPct(value: Double): String =
-                  String.format(Locale.US, "%+.2f%%", value)
-
-              private fun request(path: String): JSONObject {
-                  val connection = (URL("$api/$path").openConnection() as HttpURLConnection)
                   try {
-                      connection.requestMethod = "GET"
-                      connection.connectTimeout = 12000
-                      connection.readTimeout = 15000
-                      connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36")
-                      connection.setRequestProperty("Accept", "application/json, text/plain, */*")
-                      connection.setRequestProperty("Referer", "https://www.tsetmc.com/")
-                      val code = connection.responseCode
-                      val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                      c.requestMethod = "GET"
+                      c.connectTimeout = 20000
+                      c.readTimeout = 20000
+                      c.setRequestProperty("User-Agent","Mozilla/5.0")
+                      c.setRequestProperty("Accept","application/json")
+                      c.setRequestProperty("Referer","https://www.tsetmc.com/")
+
+                      val code = c.responseCode
+                      val stream = if (code in 200..299) c.inputStream else c.errorStream
                       val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                      if (code !in 200..299) throw Exception("HTTP $code")
+
+                      if (code !in 200..299) {
+                          throw Exception("HTTP $code")
+                      }
+
                       return JSONObject(body)
                   } finally {
-                      connection.disconnect()
+                      c.disconnect()
                   }
               }
 
-              private fun firstObject(root: JSONObject, vararg keys: String): JSONObject? {
-                  for (key in keys) {
-                      val value = root.optJSONObject(key)
-                      if (value != null) return value
-                  }
-                  return null
+              private fun number(q: JSONObject, key: String): Double {
+                  return q.optDouble(key,0.0)
               }
 
-              private fun value(obj: JSONObject?, vararg keys: String): Double {
-                  if (obj == null) return 0.0
-                  for (key in keys) {
-                      if (obj.has(key) && !obj.isNull(key)) {
-                          val v = obj.optDouble(key, 0.0)
-                          if (v != 0.0) return v
-                      }
-                  }
-                  return 0.0
+              private fun fmt(n: Double): String {
+                  return String.format(Locale.US,"%,.0f",n)
               }
 
-              private fun marketRequest(): String {
-                  val overview = request("MarketData/GetMarketOverview/0")
-                  val m = firstObject(overview, "marketOverview", "marketData", "marketOverviewInfo")
-                  if (m != null) {
-                      val total = value(m, "indexLastValue", "indexLast", "indexValue")
-                      val equal = value(m, "indexEqualWeightedLastValue", "equalWeightedIndexLastValue")
-                      val marketValue = value(m, "marketValue", "marketCapital")
-                      if (total > 0 || equal > 0) {
-                          return "شاخص کل: ${if (total > 0) fmt(total) else "دریافت نشد"}\n" +
-                              "شاخص هم‌وزن: ${if (equal > 0) fmt(equal) else "دریافت نشد"}\n" +
-                              "ارزش بازار: ${if (marketValue > 0) fmt(marketValue) else "دریافت نشد"}"
-                      }
-                  }
-                  return "نمای کلی بازار از سرویس تجمیعی دریافت نشد.\nدر حال بررسی سرویس شاخص‌ها…"
-              }
+              private fun loadPrice() {
+                  refresh.isEnabled = false
+                  status.text = "در حال دریافت اطلاعات وبشهر..."
 
-              private fun loadIndex(code: String): Pair<Double, Double>? {
-                  val response = request("Index/GetIndexB1LastDay/$code")
-                  val rows = response.optJSONArray("indexB1") ?: return null
-                  if (rows.length() == 0) return null
-                  val item = rows.optJSONObject(rows.length() - 1) ?: return null
-                  val index = value(item, "xDrNivJIdx004", "xDrNivJIdx005", "xDrNivJIdx002")
-                  val change = value(item, "xVarIdxJRfV", "xVarIdxJ")
-                  return if (index > 0) Pair(index, change) else null
-              }
-
-              private fun refreshAll() {
-                  refreshButton.isEnabled = false
-                  status.text = "در حال دریافت اطلاعات…"
-                  marketStatus.text = "در حال دریافت نمای کلی بازار…"
-                  executor.execute {
-                      var market = "اطلاعات شاخص‌ها در دسترس نیست."
-                      var marketErr = ""
-                      try {
-                          market = marketRequest()
-                      } catch (e: Exception) {
-                          marketErr = e.message ?: "خطای اتصال"
-                      }
-
-                      if (market.contains("دریافت نشد") || market.contains("در دسترس نیست")) {
-                          val lines = mutableListOf<String>()
-                          try {
-                              val idx = loadIndex("32097828820363860")
-                              if (idx != null) lines.add("شاخص کل: ${fmt(idx.first)} | تغییر: ${fmt(idx.second)}")
-                          } catch (_: Exception) { }
-                          try {
-                              val eq = loadIndex("67130298613737946")
-                              if (eq != null) lines.add("شاخص هم‌وزن: ${fmt(eq.first)} | تغییر: ${fmt(eq.second)}")
-                          } catch (_: Exception) { }
-                          if (lines.isNotEmpty()) market += "\n\n" + lines.joinToString("\n")
-                      }
-
-                      runOnUiThread {
-                          marketBox.text = market
-                          marketStatus.text = if (marketErr.isBlank()) "منبع: TSETMC | زمان بررسی: ${now()}" else "خطای سرویس بازار: $marketErr"
-                      }
-
-                      for (symbol in symbols.toList()) {
-                          try {
-                              val quote = getQuote(symbol.code)
-                              val client = try { getClientType(symbol.code) } catch (_: Exception) { null }
-                              runOnUiThread { showQuote(symbol, quote, client) }
-                          } catch (e: Exception) {
-                              runOnUiThread { showError(symbol, e.message ?: "خطای دریافت اطلاعات") }
-                          }
-                      }
-
-                      runOnUiThread {
-                          status.text = "آخرین بررسی: ${now()} | زمان داده تابع آخرین معامله ثبت‌شده در TSETMC است."
-                          refreshButton.isEnabled = true
-                      }
-                  }
-              }
-
-              private fun getQuote(code: String): JSONObject {
-                  val response = request("ClosingPrice/GetClosingPriceInfo/$code")
-                  val quote = response.optJSONObject("closingPriceInfo")
-                      ?: throw Exception("پاسخ قیمت برای این نماد خالی است")
-                  if (value(quote, "pClosing", "pDrCotVal") <= 0) {
-                      throw Exception("قیمت معتبر در پاسخ وجود ندارد")
-                  }
-                  return quote
-              }
-
-              private fun getClientType(code: String): JSONObject? {
-                  val response = request("ClientType/GetClientType/$code")
-                  val rows = response.optJSONArray("clientType") ?: return null
-                  if (rows.length() == 0) return null
-                  return rows.optJSONObject(rows.length() - 1)
-              }
-
-              private fun renderSymbols() {
-                  symbolBox.removeAllViews()
-                  cards.clear()
-                  for (symbol in symbols) {
-                      val card = panel()
-                      card.setBackgroundColor(surface2)
-                      card.tag = symbol.code
-                      val top = LinearLayout(this).apply {
-                          orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
-                      }
-                      top.addView(label(symbol.name, 19f, true, textMain), LinearLayout.LayoutParams(0, -2, 1f))
-                      val remove = Button(this).apply {
-                          text = "حذف"
-                          isAllCaps = false
-                          setOnClickListener {
-                              symbols.removeAll { it.code == symbol.code }
-                              renderSymbols()
-                          }
-                      }
-                      top.addView(remove)
-                      card.addView(top)
-                      val details = label("در انتظار دریافت تابلوی نماد…", 13f, false, textMuted)
-                      details.tag = "details"
-                      card.addView(details)
-                      cards[symbol.code] = card
-                      val lp = LinearLayout.LayoutParams(-1, -2)
-                      lp.bottomMargin = dp(10)
-                      symbolBox.addView(card, lp)
-                  }
-              }
-
-              private fun showQuote(symbol: Symbol, q: JSONObject, client: JSONObject?) {
-                  val last = value(q, "pDrCotVal")
-                  val close = value(q, "pClosing")
-                  val yesterday = value(q, "priceYesterday")
-                  val volume = value(q, "qTotTran5J")
-                  val tradeValue = value(q, "qTotCap")
-                  val percent = if (yesterday > 0) ((close - yesterday) / yesterday) * 100 else 0.0
-                  val state = q.optJSONObject("instrumentState")?.optString("cEtavalTitle", "نامشخص") ?: "نامشخص"
-
-                  val buyVol = value(client, "buy_I_Volume")
-                  val sellVol = value(client, "sell_I_Volume")
-                  val buyCount = value(client, "buy_CountI")
-                  val sellCount = value(client, "sell_CountI")
-                  val buyAvg = if (buyCount > 0) buyVol / buyCount else 0.0
-                  val sellAvg = if (sellCount > 0) sellVol / sellCount else 0.0
-                  val power = if (sellAvg > 0) buyAvg / sellAvg else 0.0
-                  val realNet = buyVol - sellVol
-
-                  val clientText = if (client == null) {
-                      "قدرت خریدار/فروشنده: داده حقیقی دریافت نشد\nخالص حجم حقیقی: داده در دسترس نیست"
-                  } else {
-                      "قدرت سرانه خریدار به فروشنده: ${if (power > 0) String.format(Locale.US, "%.2f", power) else "محاسبه نشد"}\n" +
-                          "خالص حجم حقیقی: ${fmt(realNet)} سهم"
-                  }
-
-                  val date = q.optString("dEven", "نامشخص")
-                  val detail = "آخرین معامله: ${fmt(last)} ریال\n" +
-                      "قیمت پایانی: ${fmt(close)} ریال (${fmtPct(percent)})\n" +
-                      "حجم معاملات: ${fmt(volume)} سهم\n" +
-                      "ارزش معاملات: ${if (tradeValue > 0) fmt(tradeValue / 10.0) + " تومان" else "دریافت نشد"}\n" +
-                      "وضعیت نماد: $state\n" +
-                      "$clientText\n" +
-                      "تاریخ ثبت تابلو: $date"
-
-                  runOnUiThread {
-                      val card = cards[symbol.code] ?: return@runOnUiThread
-                      val view = card.findViewWithTag<TextView>("details")
-                      view.text = detail
-                      view.setTextColor(if (percent >= 0) green else red)
-                  }
-              }
-
-              private fun showError(symbol: Symbol, message: String) {
-                  val card = cards[symbol.code] ?: return
-                  val view = card.findViewWithTag<TextView>("details")
-                  view.text = "دریافت اطلاعات ${symbol.name} ناموفق بود.\nعلت: $message\nبرای تلاش دوباره، به‌روزرسانی را بزن."
-                  view.setTextColor(red)
-              }
-
-              private fun searchSymbol(query: String) {
-                  if (query.isBlank()) {
-                      status.text = "ابتدا نام یا بخشی از نام نماد را وارد کن."
-                      return
-                  }
-                  status.text = "در حال جست‌وجوی نماد…"
                   executor.execute {
                       try {
-                          val encoded = URLEncoder.encode(query, "UTF-8")
-                          val response = request("Instrument/GetInstrumentSearch/$encoded")
-                          val rows = response.optJSONArray("instrumentSearch") ?: JSONArray()
-                          if (rows.length() == 0) throw Exception("نمادی پیدا نشد")
+                          val data = getData()
+                          val q = data.optJSONObject("closingPriceInfo")
+                              ?: throw Exception("اطلاعات قیمت خالی است")
 
-                          var selected: JSONObject? = null
-                          for (i in 0 until rows.length()) {
-                              val item = rows.optJSONObject(i) ?: continue
-                              val name = item.optString("lVal18AFC", item.optString("lVal30", ""))
-                              if (name.equals(query, true)) {
-                                  selected = item
-                                  break
-                              }
+                          val last = number(q,"pDrCotVal")
+                          val close = number(q,"pClosing")
+                          val yesterday = number(q,"priceYesterday")
+                          val volume = number(q,"qTotTran5J")
+                          val value = number(q,"qTotCap")
+
+                          if (last <= 0 || close <= 0) {
+                              throw Exception("قیمت معتبر نیست")
                           }
-                          if (selected == null) selected = rows.optJSONObject(0)
-                          val item = selected ?: throw Exception("نتیجه جست‌وجو نامعتبر است")
-                          val code = item.optString("insCode", "")
-                          val name = item.optString("lVal18AFC", item.optString("lVal30", query))
-                          if (code.isBlank() || code == "0") throw Exception("شناسه نماد معتبر نیست")
+
+                          val change = if (yesterday > 0)
+                              ((close-yesterday)/yesterday)*100 else 0.0
+
+                          val date = q.optString("dEven","نامشخص")
+
+                          val text = """
+                              آخرین معامله: ${fmt(last)} ریال
+
+                              قیمت پایانی: ${fmt(close)} ریال
+
+                              تغییر قیمت: ${String.format(Locale.US,"%+.2f%%",change)}
+
+                              حجم معاملات: ${fmt(volume)} سهم
+
+                              ارزش معاملات: ${fmt(value/10)} تومان
+
+                              تاریخ تابلو: $date
+
+                              منبع: TSETMC
+                          """.trimIndent()
 
                           runOnUiThread {
-                              if (symbols.any { it.code == code }) {
-                                  status.text = "نماد $name از قبل در فهرست وجود دارد."
-                              } else {
-                                  symbols.add(Symbol(name, code))
-                                  renderSymbols()
-                                  search.setText("")
-                                  status.text = "$name اضافه شد؛ در حال دریافت تابلو…"
-                                  refreshAll()
-                              }
+                              result.text = text
+                              result.setTextColor(Color.rgb(48,204,143))
+                              status.text = "دریافت اطلاعات موفق | ${now()}"
+                              refresh.isEnabled = true
                           }
+
                       } catch (e: Exception) {
-                          runOnUiThread { status.text = "جست‌وجو ناموفق بود: ${e.message}" }
+                          runOnUiThread {
+                              result.text = "خطا در دریافت اطلاعات\n${e.javaClass.simpleName}\n${e.message}"
+                              result.setTextColor(Color.RED)
+                              status.text = "اتصال ناموفق"
+                              refresh.isEnabled = true
+                          }
                       }
                   }
               }
 
-              private fun now(): String =
-                  SimpleDateFormat("yyyy/MM/dd HH:mm:ss", Locale.US).format(Date())
+              private fun now(): String {
+                  return SimpleDateFormat(
+                      "yyyy/MM/dd HH:mm:ss", Locale.US
+                  ).format(Date())
+              }
 
               override fun onDestroy() {
                   executor.shutdownNow()
@@ -530,6 +333,24 @@ jobs:
         run: |
           cd "$PROJECT_DIR"
           gradle assembleDebug --no-daemon
+
+      - name: Verify APK
+        run: |
+          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+
+          test -f "$APK"
+
+          SIZE=$(stat -c%s "$APK")
+          echo "APK SIZE: $SIZE bytes"
+
+          if [ "$SIZE" -lt 100000 ]; then
+            echo "APK is too small"
+            exit 1
+          fi
+
+          unzip -l "$APK" | grep "classes.dex"
+
+          echo "APK verification passed"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
