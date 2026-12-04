@@ -1,78 +1,4 @@
 
-name: Build Bourse Ramezani APK
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-
-      - name: Extract project
-        run: |
-          ZIP_FILE=$(find . -type f \( \
-            -name 'Bourse-Ramezani-Android-Project.zip' -o \
-            -name 'Bourse-Ramezani-Android-Starter*.zip' \
-          \) | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP not found!"
-            exit 1
-          fi
-
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-
-      - name: Locate project
-        run: |
-          PROJECT_DIR=$(find extracted -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -printf '%h\n' | head -n 1)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle project not found!"
-            exit 1
-          fi
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-      - name: Fix Java Kotlin Compatibility
-        run: |
-          cd "$PROJECT_DIR"
-          cat >> app/build.gradle <<'EOF'
-
-          android {
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-
-          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          EOF
-
       - name: Create Bourse Dashboard
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
@@ -82,16 +8,73 @@ jobs:
           import android.app.Activity
           import android.os.Bundle
           import android.graphics.Color
+          import android.graphics.Paint
+          import android.graphics.Canvas
+          import android.graphics.Path
+          import android.graphics.Typeface
+          import android.graphics.drawable.GradientDrawable
           import android.view.Gravity
           import android.view.View
           import android.widget.*
 
           class MainActivity : Activity() {
-              private val bg = Color.rgb(13, 19, 30)
-              private val panel = Color.rgb(25, 34, 49)
-              private val green = Color.rgb(40, 190, 130)
+              private val bg = Color.rgb(12, 19, 30)
+              private val panel = Color.rgb(25, 36, 52)
+              private val green = Color.rgb(47, 205, 145)
               private val white = Color.WHITE
-              private val muted = Color.LTGRAY
+              private val muted = Color.rgb(155, 171, 190)
+              private val red = Color.rgb(240, 105, 105)
+
+              private fun dp(v: Int): Int =
+                  (v * resources.displayMetrics.density).toInt()
+
+              private fun shape(color: Int, radius: Int = 16): GradientDrawable {
+                  return GradientDrawable().apply {
+                      setColor(color)
+                      cornerRadius = dp(radius).toFloat()
+                  }
+              }
+
+              private fun text(
+                  value: String,
+                  size: Float,
+                  color: Int = white,
+                  bold: Boolean = false
+              ): TextView {
+                  return TextView(this).apply {
+                      text = value
+                      textSize = size
+                      setTextColor(color)
+                      gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+                      if (bold) setTypeface(null, Typeface.BOLD)
+                  }
+              }
+
+              private fun card(): LinearLayout {
+                  return LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      layoutDirection = View.LAYOUT_DIRECTION_RTL
+                      setPadding(dp(15), dp(13), dp(15), dp(13))
+                      background = shape(panel)
+                  }
+              }
+
+              private fun addGap(parent: LinearLayout, height: Int = 12) {
+                  parent.addView(View(this), LinearLayout.LayoutParams(1, dp(height)))
+              }
+
+              private fun addSection(parent: LinearLayout, title: String, more: String = "") {
+                  val row = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  row.addView(text(title, 17f, white, true),
+                      LinearLayout.LayoutParams(0, dp(36), 1f))
+                  if (more.isNotEmpty()) {
+                      row.addView(text(more, 11f, green))
+                  }
+                  parent.addView(row)
+              }
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -106,66 +89,191 @@ jobs:
                   val scroll = ScrollView(this)
                   val page = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setPadding(18, 20, 18, 24)
+                      layoutDirection = View.LAYOUT_DIRECTION_RTL
+                      setPadding(dp(18), dp(15), dp(18), dp(20))
+                  }
+
+                  val header = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER_VERTICAL
+                  }
+                  val brand = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                  }
+                  brand.addView(text("بورس رمضانی", 23f, green, true))
+                  brand.addView(text("دستیار هوشمند بازار سرمایه", 11f, muted))
+                  header.addView(brand, LinearLayout.LayoutParams(0, dp(55), 1f))
+                  val status = TextView(this).apply {
+                      text = "● آزمایشی"
+                      textSize = 11f
+                      setTextColor(green)
+                      setPadding(dp(10), dp(8), dp(10), dp(8))
+                      background = shape(Color.rgb(28, 64, 57), 20)
+                  }
+                  header.addView(status)
+                  page.addView(header)
+                  addGap(page, 18)
+
+                  val welcome = card()
+                  welcome.addView(text("فرصت‌های بازار را هوشمندانه دنبال کن", 16f, white, true))
+                  addGap(welcome, 5)
+                  welcome.addView(text("تحلیل روند، نقدینگی و شناسایی نمادهای مستعد رشد", 11f, muted))
+                  page.addView(welcome)
+                  addGap(page, 18)
+
+                  addSection(page, "نمای کلی بازار", "آخرین وضعیت")
+                  addGap(page, 8)
+
+                  val indices = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
                       layoutDirection = View.LAYOUT_DIRECTION_RTL
                   }
 
-                  fun title(s: String, size: Float, color: Int = white) {
-                      page.addView(TextView(this).apply {
-                          text = s
-                          textSize = size
-                          setTextColor(color)
-                          gravity = Gravity.RIGHT
-                          setPadding(0, 12, 0, 12)
-                      })
+                  fun indexCard(name: String, value: String, change: String): LinearLayout {
+                      val c = card()
+                      c.addView(text(name, 12f, muted))
+                      addGap(c, 9)
+                      c.addView(text(value, 19f, white, true))
+                      addGap(c, 5)
+                      c.addView(text(change, 12f, green, true))
+                      return c
                   }
 
-                  fun card(s: String) {
-                      page.addView(TextView(this).apply {
-                          text = s
-                          textSize = 15f
-                          setTextColor(white)
-                          setPadding(18, 18, 18, 18)
-                          setBackgroundColor(panel)
-                          gravity = Gravity.RIGHT
-                      }, LinearLayout.LayoutParams(-1, -2).apply {
-                          bottomMargin = 12
-                      })
+                  indices.addView(indexCard("شاخص کل", "در انتظار داده", "—"),
+                      LinearLayout.LayoutParams(0, dp(105), 1f))
+                  indices.addView(View(this), LinearLayout.LayoutParams(dp(10), 1))
+                  indices.addView(indexCard("شاخص هم‌وزن", "در انتظار داده", "—"),
+                      LinearLayout.LayoutParams(0, dp(105), 1f))
+                  page.addView(indices)
+                  addGap(page, 18)
+
+                  addSection(page, "روند بازار", "نمودار نمایشی")
+                  addGap(page, 8)
+                  val chart = card()
+                  chart.addView(text("نمای کلی حرکت بازار", 13f, muted))
+                  addGap(chart, 8)
+                  chart.addView(object : View(this) {
+                      private val linePaint = Paint(3).apply {
+                          color = green
+                          strokeWidth = dp(2).toFloat()
+                          style = Paint.Style.STROKE
+                          strokeCap = Paint.Cap.ROUND
+                      }
+                      private val fillPaint = Paint(3).apply {
+                          color = Color.argb(28, 47, 205, 145)
+                          style = Paint.Style.FILL
+                      }
+                      private val gridPaint = Paint(3).apply {
+                          color = Color.rgb(51, 66, 83)
+                          strokeWidth = dp(1).toFloat()
+                      }
+                      override fun onDraw(canvas: Canvas) {
+                          super.onDraw(canvas)
+                          val w = width.toFloat()
+                          val h = height.toFloat()
+                          for (i in 1..3) {
+                              val y = h * i / 4
+                              canvas.drawLine(0f, y, w, y, gridPaint)
+                          }
+                          val points = floatArrayOf(
+                              0.00f,0.72f, 0.12f,0.61f, 0.23f,0.68f,
+                              0.34f,0.40f, 0.46f,0.49f, 0.58f,0.29f,
+                              0.69f,0.43f, 0.81f,0.21f, 0.91f,0.30f,
+                              1.00f,0.12f
+                          )
+                          val path = Path()
+                          for (i in points.indices step 2) {
+                              val x = points[i] * w
+                              val y = points[i + 1] * h
+                              if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                          }
+                          val area = Path(path)
+                          area.lineTo(w, h)
+                          area.lineTo(0f, h)
+                          area.close()
+                          canvas.drawPath(area, fillPaint)
+                          canvas.drawPath(path, linePaint)
+                      }
+                  }, LinearLayout.LayoutParams(-1, dp(115)))
+                  addGap(page, 18)
+
+                  addSection(page, "جریان نقدینگی", "تحلیل پول حقیقی")
+                  addGap(page, 8)
+                  val cash = card()
+                  cash.addView(text("ورود و خروج پول حقیقی", 14f, white, true))
+                  addGap(cash, 9)
+                  cash.addView(text("پس از اتصال به داده‌های بازار نمایش داده می‌شود", 11f, muted))
+                  addGap(page, 18)
+
+                  addSection(page, "فرصت‌های برتر", "اسکنر بازار")
+                  addGap(page, 8)
+
+                  fun stockRow(symbol: String, description: String, score: String): LinearLayout {
+                      val row = LinearLayout(this).apply {
+                          orientation = LinearLayout.HORIZONTAL
+                          gravity = Gravity.CENTER_VERTICAL
+                          setPadding(dp(13), dp(11), dp(13), dp(11))
+                          background = shape(panel)
+                      }
+                      val info = LinearLayout(this).apply {
+                          orientation = LinearLayout.VERTICAL
+                      }
+                      info.addView(text(symbol, 15f, white, true))
+                      info.addView(text(description, 10f, muted))
+                      row.addView(info, LinearLayout.LayoutParams(0, dp(48), 1f))
+                      val badge = TextView(this).apply {
+                          text = score
+                          textSize = 11f
+                          setTextColor(green)
+                          setPadding(dp(9), dp(7), dp(9), dp(7))
+                          background = shape(Color.rgb(28, 64, 57), 12)
+                      }
+                      row.addView(badge)
+                      return row
                   }
 
-                  title("بورس رمضانی", 25f, green)
-                  title("دستیار هوشمند بازار سرمایه ایران", 13f, muted)
-                  title("وضعیت بازار", 19f)
-                  card("شاخص کل\nدر انتظار اتصال به داده‌های بازار")
-                  card("شاخص هم‌وزن\nدر انتظار دریافت اطلاعات")
-                  title("دیده‌بان بازار", 19f)
-                  card("اسکنر فرصت‌های معاملاتی\nشناسایی نمادهای دارای ورود پول حقیقی")
-                  title("جریان نقدینگی", 19f)
-                  card("ورود و خروج پول حقیقی\nقدرت خریدار و فروشنده\nارزیابی روند نقدینگی")
-                  title("نماد منتخب", 19f)
-                  card("وبشهر\nقابلیت افزودن، حذف و انتخاب نمادهای دیگر")
-                  title("فرصت‌های خرید", 19f)
-                  card("رتبه‌بندی نمادها\nمحدوده ورود احتمالی\nحد ضرر و اهداف قیمتی")
-                  title("تحلیل تکنیکال", 19f)
-                  card("نمودار قیمت و حجم\nحمایت و مقاومت\nتحلیل روند میان‌مدت")
-                  title("نسخه آزمایشی ۲٫۰", 12f, muted)
-                  title("اطلاعات این نسخه هنوز آزمایشی است و قیمت زنده نمایش داده نمی‌شود.", 11f, muted)
+                  page.addView(stockRow("وبشهر", "نماد منتخب", "منتخب"))
+                  addGap(page, 7)
+                  page.addView(stockRow("نمادهای برتر", "رتبه‌بندی پس از اتصال داده", "در انتظار"))
+                  addGap(page, 18)
+
+                  addSection(page, "تحلیل میان‌مدت", "ابزار تحلیل")
+                  addGap(page, 8)
+                  val analysis = card()
+                  analysis.addView(text("نمودار قیمت، حجم، حمایت و مقاومت", 13f, white))
+                  addGap(analysis, 5)
+                  analysis.addView(text("محدوده ورود، حد ضرر و اهداف قیمتی پس از اتصال اطلاعات محاسبه می‌شوند.", 11f, muted))
+                  page.addView(analysis)
+
+                  addGap(page, 16)
+                  val note = text("نسخه آزمایشی • اطلاعات بازار هنوز متصل نیست", 10f, muted)
+                  note.gravity = Gravity.CENTER
+                  page.addView(note)
 
                   scroll.addView(page)
-                  root.addView(scroll)
+                  root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+
+                  val nav = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      layoutDirection = View.LAYOUT_DIRECTION_RTL
+                      setPadding(dp(5), dp(8), dp(5), dp(8))
+                      setBackgroundColor(Color.rgb(20, 29, 42))
+                  }
+
+                  val tabs = listOf("خانه", "دیده‌بان", "تحلیل", "سبد من", "تنظیمات")
+                  tabs.forEachIndexed { index, label ->
+                      val item = TextView(this).apply {
+                          text = label
+                          textSize = 10f
+                          gravity = Gravity.CENTER
+                          setTextColor(if (index == 0) green else muted)
+                          setPadding(dp(3), dp(9), dp(3), dp(9))
+                      }
+                      nav.addView(item, LinearLayout.LayoutParams(0, dp(42), 1f))
+                  }
+                  root.addView(nav)
                   setContentView(root)
               }
           }
           KOTLIN
-
-      - name: Build APK
-        run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: Bourse-Ramezani-APK
-          path: extracted/**/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
