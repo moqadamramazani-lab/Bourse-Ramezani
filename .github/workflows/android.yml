@@ -29,12 +29,10 @@ jobs:
       - name: Extract project
         run: |
           ZIP_FILE="Bourse-Ramezani-Android-Project.zip"
-
           if [ ! -f "$ZIP_FILE" ]; then
             echo "Project ZIP not found!"
             exit 1
           fi
-
           mkdir -p extracted
           unzip -q "$ZIP_FILE" -d extracted
 
@@ -43,17 +41,17 @@ jobs:
           PROJECT_DIR=$(find extracted -type f \
             \( -name settings.gradle -o -name settings.gradle.kts \) \
             -printf '%h\n' | head -n 1)
-
           if [ -z "$PROJECT_DIR" ]; then
             echo "Gradle project not found!"
             exit 1
           fi
-
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
 
-      - name: Fix Java Kotlin Compatibility
+      - name: Configure Android
         run: |
           cd "$PROJECT_DIR"
+          sed -i '/<manifest/a\    <uses-permission android:name="android.permission.INTERNET" />' app/src/main/AndroidManifest.xml
+
           cat >> app/build.gradle <<'EOF'
 
           android {
@@ -73,388 +71,137 @@ jobs:
       - name: Create Bourse Ramezani App
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
-
           cat > "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani/MainActivity.kt" <<'KOTLIN'
           package ir.bourse.ramezani
 
           import android.app.Activity
-          import android.app.AlertDialog
           import android.os.Bundle
           import android.graphics.Color
-          import android.graphics.Typeface
-          import android.graphics.drawable.GradientDrawable
           import android.view.Gravity
           import android.view.View
           import android.widget.*
+          import org.json.JSONObject
+          import java.net.HttpURLConnection
+          import java.net.URL
+          import java.text.DecimalFormat
+          import java.util.concurrent.Executors
 
           class MainActivity : Activity() {
 
-              private val bg = Color.rgb(12, 19, 30)
-              private val panel = Color.rgb(25, 36, 52)
-              private val green = Color.rgb(47, 205, 145)
-              private val white = Color.WHITE
-              private val muted = Color.rgb(155, 171, 190)
+              private val code = "7978091950964129"
+              private val api = "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/$code"
+              private val executor = Executors.newSingleThreadExecutor()
 
-              private lateinit var content: LinearLayout
-              private lateinit var prefs: android.content.SharedPreferences
-
-              private var symbols = mutableListOf<String>()
-              private var selected = "وبشهر"
-              private var currentPage = "خانه"
-
-              private fun dp(v: Int) =
-                  (v * resources.displayMetrics.density).toInt()
-
-              private fun shape(color: Int, radius: Int = 14) =
-                  GradientDrawable().apply {
-                      setColor(color)
-                      cornerRadius = dp(radius).toFloat()
-                  }
-
-              private fun saveData() {
-                  prefs.edit()
-                      .putString("symbols", symbols.joinToString("|"))
-                      .putString("selected", selected)
-                      .apply()
-              }
-
-              private fun loadData() {
-                  val saved = prefs.getString("symbols", null)
-                  symbols = if (saved.isNullOrBlank()) {
-                      mutableListOf("وبشهر", "فولاد", "فملی")
-                  } else {
-                      saved.split("|").filter { it.isNotBlank() }.toMutableList()
-                  }
-
-                  selected = prefs.getString("selected", "وبشهر") ?: "وبشهر"
-
-                  if (symbols.isEmpty()) {
-                      symbols.add("وبشهر")
-                      selected = "وبشهر"
-                  }
-
-                  if (!symbols.contains(selected)) selected = symbols.first()
-                  saveData()
-              }
-
-              private fun text(
-                  value: String,
-                  size: Float = 14f,
-                  color: Int = white,
-                  bold: Boolean = false
-              ) = TextView(this).apply {
-                  text = value
-                  textSize = size
-                  setTextColor(color)
-                  gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
-                  if (bold) setTypeface(null, Typeface.BOLD)
-              }
-
-              private fun card(): LinearLayout =
-                  LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      layoutDirection = View.LAYOUT_DIRECTION_RTL
-                      setPadding(dp(15), dp(12), dp(15), dp(12))
-                      background = shape(panel)
-                  }
-
-              private fun gap(parent: LinearLayout, height: Int = 10) {
-                  parent.addView(View(this),
-                      LinearLayout.LayoutParams(1, dp(height)))
-              }
-
-              private fun button(
-                  label: String,
-                  action: () -> Unit
-              ): TextView =
-                  TextView(this).apply {
-                      text = label
-                      textSize = 13f
-                      gravity = Gravity.CENTER
-                      setTextColor(white)
-                      setPadding(dp(13), dp(10), dp(13), dp(10))
-                      background = shape(Color.rgb(38, 63, 76), 12)
-                      setOnClickListener { action() }
-                  }
-
-              private fun title(value: String) {
-                  content.addView(text(value, 21f, green, true))
-                  gap(content, 14)
-              }
-
-              private fun showHome() {
-                  content.removeAllViews()
-                  title("داشبورد بورس رمضانی")
-
-                  val welcome = card()
-                  welcome.addView(text("سلام، به بورس رمضانی خوش آمدی", 16f, white, true))
-                  gap(welcome, 6)
-                  welcome.addView(text("دستیار تحلیل بازار سرمایه ایران", 12f, muted))
-                  content.addView(welcome)
-                  gap(content, 18)
-
-                  content.addView(text("نمای کلی بازار", 17f, white, true))
-                  gap(content, 8)
-
-                  val indices = card()
-                  indices.addView(text("شاخص کل", 13f, muted))
-                  gap(indices, 5)
-                  indices.addView(text("در انتظار اتصال داده واقعی", 14f, white, true))
-                  gap(indices, 12)
-                  indices.addView(text("شاخص هم‌وزن", 13f, muted))
-                  gap(indices, 5)
-                  indices.addView(text("در انتظار اتصال داده واقعی", 14f, white, true))
-                  content.addView(indices)
-                  gap(content, 16)
-
-                  content.addView(text("نماد منتخب شما", 17f, white, true))
-                  gap(content, 8)
-
-                  val stock = card()
-                  stock.addView(text(selected, 22f, green, true))
-                  gap(stock, 6)
-                  stock.addView(text("قیمت و تحلیل پس از اتصال اطلاعات بازار نمایش داده می‌شود.", 12f, muted))
-                  content.addView(stock)
-                  gap(content, 16)
-
-                  content.addView(text("جریان نقدینگی", 17f, white, true))
-                  gap(content, 8)
-
-                  val cash = card()
-                  cash.addView(text("ورود و خروج پول حقیقی", 14f, white, true))
-                  gap(cash, 5)
-                  cash.addView(text("در انتظار اتصال به داده‌های بورس", 12f, muted))
-                  content.addView(cash)
-              }
-
-              private fun showWatchlist() {
-                  content.removeAllViews()
-                  title("دیده‌بان نمادها")
-
-                  content.addView(text("نمادهای خود را مدیریت کن", 13f, muted))
-                  gap(content, 12)
-
-                  content.addView(button("+ افزودن نماد") {
-                      addSymbolDialog()
-                  })
-                  gap(content, 15)
-
-                  symbols.toList().forEach { symbol ->
-                      val row = LinearLayout(this).apply {
-                          orientation = LinearLayout.HORIZONTAL
-                          gravity = Gravity.CENTER_VERTICAL
-                          layoutDirection = View.LAYOUT_DIRECTION_RTL
-                          setPadding(dp(12), dp(10), dp(12), dp(10))
-                          background = shape(panel)
-                      }
-
-                      val info = LinearLayout(this).apply {
-                          orientation = LinearLayout.VERTICAL
-                      }
-
-                      info.addView(text(symbol, 16f, white, true))
-                      info.addView(
-                          text(
-                              if (symbol == selected) "نماد اصلی شما" else "نماد دیده‌بان",
-                              11f,
-                              if (symbol == selected) green else muted
-                          )
-                      )
-
-                      row.addView(info,
-                          LinearLayout.LayoutParams(0, dp(48), 1f))
-
-                      row.addView(button(
-                          if (symbol == selected) "منتخب" else "انتخاب"
-                      ) {
-                          selected = symbol
-                          saveData()
-                          showWatchlist()
-                      })
-
-                      val remove = TextView(this).apply {
-                          text = "حذف"
-                          textSize = 12f
-                          setTextColor(Color.rgb(255, 110, 110))
-                          gravity = Gravity.CENTER
-                          setPadding(dp(10), dp(10), dp(10), dp(10))
-                          setOnClickListener {
-                              removeSymbol(symbol)
-                          }
-                      }
-
-                      row.addView(remove)
-                      content.addView(row)
-                      gap(content, 8)
-                  }
-              }
-
-              private fun addSymbolDialog() {
-                  val input = EditText(this).apply {
-                      hint = "مثلاً فولاد"
-                      setSingleLine(true)
-                  }
-
-                  AlertDialog.Builder(this)
-                      .setTitle("افزودن نماد جدید")
-                      .setView(input)
-                      .setPositiveButton("افزودن") { _, _ ->
-                          val value = input.text.toString()
-                              .trim().replace(" ", "")
-
-                          if (value.isNotEmpty() &&
-                              !symbols.contains(value)) {
-                              symbols.add(value)
-                              saveData()
-                              showWatchlist()
-                          } else if (symbols.contains(value)) {
-                              Toast.makeText(
-                                  this, "این نماد قبلاً اضافه شده",
-                                  Toast.LENGTH_SHORT
-                              ).show()
-                          }
-                      }
-                      .setNegativeButton("انصراف", null)
-                      .show()
-              }
-
-              private fun removeSymbol(symbol: String) {
-                  if (symbols.size <= 1) {
-                      Toast.makeText(
-                          this, "حداقل یک نماد باید باقی بماند",
-                          Toast.LENGTH_SHORT
-                      ).show()
-                      return
-                  }
-
-                  AlertDialog.Builder(this)
-                      .setTitle("حذف نماد")
-                      .setMessage("نماد $symbol حذف شود؟")
-                      .setPositiveButton("حذف") { _, _ ->
-                          symbols.remove(symbol)
-                          if (selected == symbol) selected = symbols.first()
-                          saveData()
-                          showWatchlist()
-                      }
-                      .setNegativeButton("انصراف", null)
-                      .show()
-              }
-
-              private fun showAnalysis() {
-                  content.removeAllViews()
-                  title("تحلیل نماد")
-
-                  val box = card()
-                  box.addView(text("نماد منتخب: $selected", 17f, green, true))
-                  gap(box, 10)
-                  box.addView(text("نمودار قیمت", 14f, white, true))
-                  gap(box, 5)
-                  box.addView(text("پس از اتصال داده واقعی نمایش داده می‌شود.", 12f, muted))
-                  gap(box, 12)
-                  box.addView(text("حمایت و مقاومت: در انتظار داده", 12f, muted))
-                  gap(box, 8)
-                  box.addView(text("حجم و جریان نقدینگی: در انتظار داده", 12f, muted))
-                  content.addView(box)
-              }
-
-              private fun showPortfolio() {
-                  content.removeAllViews()
-                  title("سبد من")
-
-                  val box = card()
-                  box.addView(text("نماد منتخب: $selected", 17f, green, true))
-                  gap(box, 8)
-                  box.addView(text("مدیریت دارایی و ثبت خرید و فروش در مرحله بعد اضافه می‌شود.", 12f, muted))
-                  content.addView(box)
-              }
-
-              private fun showSettings() {
-                  content.removeAllViews()
-                  title("تنظیمات")
-
-                  val box = card()
-                  box.addView(text("بورس رمضانی", 17f, green, true))
-                  gap(box, 8)
-                  box.addView(text("نسخه آزمایشی", 13f, white))
-                  gap(box, 5)
-                  box.addView(text("اطلاعات بازار هنوز به سامانه متصل نشده است.", 12f, muted))
-                  content.addView(box)
-              }
-
-              private fun navigate(page: String) {
-                  currentPage = page
-                  when (page) {
-                      "خانه" -> showHome()
-                      "دیده‌بان" -> showWatchlist()
-                      "تحلیل" -> showAnalysis()
-                      "سبد من" -> showPortfolio()
-                      "تنظیمات" -> showSettings()
-                  }
-              }
+              private lateinit var result: TextView
+              private lateinit var status: TextView
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
 
-                  prefs = getSharedPreferences("bourse_data", MODE_PRIVATE)
-                  loadData()
-
-                  window.statusBarColor = bg
-                  window.navigationBarColor = bg
-
-                  val root = LinearLayout(this).apply {
+                  val layout = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
-                      setBackgroundColor(bg)
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(25, 35, 25, 25)
+                      setBackgroundColor(Color.rgb(12, 19, 30))
                   }
 
-                  val scroll = ScrollView(this)
-
-                  content = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      layoutDirection = View.LAYOUT_DIRECTION_RTL
-                      setPadding(dp(18), dp(18), dp(18), dp(20))
-                  }
-
-                  scroll.addView(content)
-                  root.addView(scroll,
-                      LinearLayout.LayoutParams(-1, 0, 1f))
-
-                  val nav = LinearLayout(this).apply {
-                      orientation = LinearLayout.HORIZONTAL
-                      layoutDirection = View.LAYOUT_DIRECTION_RTL
+                  val title = TextView(this).apply {
+                      text = "بورس رمضانی"
+                      textSize = 27f
+                      setTextColor(Color.WHITE)
                       gravity = Gravity.CENTER
-                      setPadding(dp(3), dp(5), dp(3), dp(5))
-                      setBackgroundColor(Color.rgb(20, 29, 42))
                   }
 
-                  val pages = listOf(
-                      "خانه", "دیده‌بان", "تحلیل", "سبد من", "تنظیمات"
-                  )
+                  val symbol = TextView(this).apply {
+                      text = "تابلوی معاملات وبشهر"
+                      textSize = 21f
+                      setTextColor(Color.rgb(47, 205, 145))
+                      gravity = Gravity.CENTER
+                      setPadding(0, 30, 0, 25)
+                  }
 
-                  pages.forEach { page ->
-                      val item = TextView(this).apply {
-                          text = page
-                          textSize = 10f
-                          gravity = Gravity.CENTER
-                          setTextColor(if (page == "خانه") green else muted)
-                          setPadding(dp(2), dp(13), dp(2), dp(13))
-                          setOnClickListener {
-                              navigate(page)
-                              for (i in 0 until nav.childCount) {
-                                  val child = nav.getChildAt(i) as TextView
-                                  child.setTextColor(
-                                      if (child.text == page) green else muted
-                                  )
-                              }
+                  status = TextView(this).apply {
+                      text = "در حال اتصال به TSETMC..."
+                      textSize = 15f
+                      setTextColor(Color.YELLOW)
+                  }
+
+                  result = TextView(this).apply {
+                      text = "منتظر دریافت اطلاعات..."
+                      textSize = 18f
+                      setTextColor(Color.WHITE)
+                      setPadding(10, 30, 10, 30)
+                  }
+
+                  val refresh = Button(this).apply {
+                      text = "به‌روزرسانی قیمت"
+                      setOnClickListener { loadData() }
+                  }
+
+                  layout.addView(title)
+                  layout.addView(symbol)
+                  layout.addView(status)
+                  layout.addView(result)
+                  layout.addView(refresh)
+                  setContentView(layout)
+
+                  loadData()
+              }
+
+              private fun loadData() {
+                  status.text = "در حال دریافت اطلاعات..."
+                  executor.execute {
+                      try {
+                          val connection = URL(api).openConnection() as HttpURLConnection
+                          connection.requestMethod = "GET"
+                          connection.connectTimeout = 15000
+                          connection.readTimeout = 15000
+                          connection.setRequestProperty("User-Agent", "Mozilla/5.0")
+                          connection.setRequestProperty("Accept", "application/json")
+
+                          val response = connection.inputStream.bufferedReader().use { it.readText() }
+                          connection.disconnect()
+
+                          val root = JSONObject(response)
+                          val data = root.getJSONObject("closingPriceInfo")
+
+                          val last = data.optDouble("pDrCotVal", 0.0)
+                          val closing = data.optDouble("pClosing", 0.0)
+                          val volume = data.optDouble("qTotTran5J", 0.0)
+                          val value = data.optDouble("qTotCap", 0.0)
+                          val number = DecimalFormat("#,###.##")
+
+                          val output = """
+                              آخرین قیمت: ${number.format(last)} ریال
+
+                              قیمت پایانی: ${number.format(closing)} ریال
+
+                              حجم معاملات: ${number.format(volume)} سهم
+
+                              ارزش معاملات: ${number.format(value)} ریال
+
+                              منبع: TSETMC
+                          """.trimIndent()
+
+                          runOnUiThread {
+                              result.text = output
+                              status.text = "اتصال برقرار شد"
+                              status.setTextColor(Color.GREEN)
+                          }
+
+                      } catch (e: Exception) {
+                          runOnUiThread {
+                              status.text = "خطا در اتصال"
+                              status.setTextColor(Color.RED)
+                              result.text = "اطلاعات دریافت نشد:\n${e.message}"
                           }
                       }
-
-                      nav.addView(item,
-                          LinearLayout.LayoutParams(0, dp(46), 1f))
                   }
+              }
 
-                  root.addView(nav)
-                  setContentView(root)
-                  showHome()
+              override fun onDestroy() {
+                  executor.shutdownNow()
+                  super.onDestroy()
               }
           }
           KOTLIN
@@ -470,3 +217,4 @@ jobs:
           name: Bourse-Ramezani-APK
           path: extracted/**/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+
