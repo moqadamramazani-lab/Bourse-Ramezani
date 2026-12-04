@@ -16,327 +16,272 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
 
-      - name: Find and Extract Project
+      - name: Create Android Project
         run: |
-          mkdir -p extracted
-          ZIP_FILE=$(find . -type f -name 'Bourse-Ramezani-Android-Starter*.zip' | head -n 1)
+          mkdir -p app/src/main/java/ir/bourse/ramezani
 
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ERROR: Android project ZIP not found"
-            exit 1
-          fi
-
-          echo "Selected ZIP: $ZIP_FILE"
-          unzip -q "$ZIP_FILE" -d extracted
-
-          APP_GRADLE=$(find extracted -type f \( -path '*/app/build.gradle' -o -path '*/app/build.gradle.kts' \) | head -n 1)
-
-          if [ -z "$APP_GRADLE" ]; then
-            echo "ERROR: app Gradle file missing"
-            find extracted -maxdepth 5 -type f
-            exit 1
-          fi
-
-          PROJECT_DIR="${APP_GRADLE%/app/*}"
-          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
-
-          echo "Project found: $PROJECT_DIR"
-
-      - name: Configure Android Manifest
-        run: |
-          python3 - <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-
-          path = os.environ["PROJECT_DIR"] + "/app/src/main/AndroidManifest.xml"
-          ET.register_namespace("android", "http://schemas.android.com/apk/res/android")
-
-          tree = ET.parse(path)
-          root = tree.getroot()
-          A = "{http://schemas.android.com/apk/res/android}"
-
-          if not any(
-              p.get(A+"name") == "android.permission.INTERNET"
-              for p in root.findall("uses-permission")
-          ):
-              p = ET.Element("uses-permission")
-              p.set(A+"name", "android.permission.INTERNET")
-              root.insert(0, p)
-
-          app = root.find("application")
-          if app is None:
-              raise Exception("Application tag missing")
-
-          app.set(A+"usesCleartextTraffic", "true")
-
-          launcher = None
-          for activity in app.findall("activity"):
-              for filt in activity.findall("intent-filter"):
-                  actions = [x.get(A+"name") for x in filt.findall("action")]
-                  categories = [x.get(A+"name") for x in filt.findall("category")]
-
-                  if (
-                      "android.intent.action.MAIN" in actions
-                      and "android.intent.category.LAUNCHER" in categories
-                  ):
-                      launcher = activity
-                      break
-              if launcher is not None:
-                  break
-
-          if launcher is None:
-              raise Exception("Launcher activity not found")
-
-          launcher.set(A+"name", "ir.bourse.ramezani.MainActivity")
-          launcher.set(A+"exported", "true")
-
-          tree.write(path, encoding="utf-8", xml_declaration=True)
-          print("Manifest configured")
-          PY
-
-      - name: Test Webshahr API
-        run: |
-          URL="https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973"
-
-          curl -fLsS --retry 2 \
-            -H "User-Agent: Mozilla/5.0" \
-            -H "Referer: https://www.tsetmc.com/" \
-            "$URL" -o response.json
-
-          python3 - <<'PY'
-          import json
-          with open("response.json", encoding="utf-8") as f:
-              data = json.load(f)
-          q = data.get("closingPriceInfo", {})
-          print("Webshahr last:", q.get("pDrCotVal"))
-          print("Webshahr close:", q.get("pClosing"))
-          if not q.get("pDrCotVal"):
-              raise Exception("Price missing")
-          PY
-
-      - name: Create MainActivity
-        run: |
-          mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
-
-          cat > "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani/MainActivity.kt" <<'KOTLIN'
-          package ir.bourse.ramezani
-
-          import android.app.Activity
-          import android.os.Bundle
-          import android.graphics.Color
-          import android.view.Gravity
-          import android.widget.*
-          import org.json.JSONObject
-          import java.net.URL
-          import java.net.HttpURLConnection
-          import java.text.SimpleDateFormat
-          import java.util.Date
-          import java.util.Locale
-          import java.util.concurrent.Executors
-
-          class MainActivity : Activity() {
-
-              private val executor = Executors.newSingleThreadExecutor()
-              private val api = "https://cdn.tsetmc.com/api"
-              private lateinit var result: TextView
-              private lateinit var status: TextView
-              private lateinit var refresh: Button
-
-              override fun onCreate(savedInstanceState: Bundle?) {
-                  super.onCreate(savedInstanceState)
-                  window.statusBarColor = Color.rgb(13,23,39)
-                  window.navigationBarColor = Color.rgb(13,23,39)
-                  createScreen()
-                  loadPrice()
-              }
-
-              private fun createScreen() {
-                  val root = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      gravity = Gravity.CENTER_HORIZONTAL
-                      setPadding(24,30,24,24)
-                      setBackgroundColor(Color.rgb(13,23,39))
-                  }
-
-                  val title = TextView(this).apply {
-                      text = "بورس رمضانی"
-                      textSize = 26f
-                      setTextColor(Color.WHITE)
-                      gravity = Gravity.CENTER
-                      setPadding(0,20,0,12)
-                  }
-                  root.addView(title)
-
-                  val subtitle = TextView(this).apply {
-                      text = "داشبورد اطلاعات بازار سرمایه"
-                      textSize = 14f
-                      setTextColor(Color.LTGRAY)
-                  }
-                  root.addView(subtitle)
-
-                  status = TextView(this).apply {
-                      text = "در حال اتصال به TSETMC..."
-                      textSize = 14f
-                      setTextColor(Color.YELLOW)
-                      setPadding(0,30,0,15)
-                  }
-                  root.addView(status)
-
-                  val card = LinearLayout(this).apply {
-                      orientation = LinearLayout.VERTICAL
-                      setPadding(20,20,20,20)
-                      setBackgroundColor(Color.rgb(25,39,59))
-                  }
-
-                  val symbol = TextView(this).apply {
-                      text = "وبشهر"
-                      textSize = 22f
-                      setTextColor(Color.WHITE)
-                      setPadding(0,0,0,15)
-                  }
-                  card.addView(symbol)
-
-                  result = TextView(this).apply {
-                      text = "در انتظار دریافت قیمت..."
-                      textSize = 17f
-                      setTextColor(Color.WHITE)
-                      setLineSpacing(10f,1f)
-                  }
-                  card.addView(result)
-                  root.addView(card, LinearLayout.LayoutParams(-1,-2))
-
-                  refresh = Button(this).apply {
-                      text = "به‌روزرسانی قیمت"
-                      isAllCaps = false
-                      setOnClickListener { loadPrice() }
-                  }
-                  root.addView(refresh, LinearLayout.LayoutParams(-1,-2))
-
-                  setContentView(root)
-              }
-
-              private fun getData(): JSONObject {
-                  val url = URL("$api/ClosingPrice/GetClosingPriceInfo/13937270451301973")
-                  val c = url.openConnection() as HttpURLConnection
-
-                  try {
-                      c.requestMethod = "GET"
-                      c.connectTimeout = 20000
-                      c.readTimeout = 20000
-                      c.setRequestProperty("User-Agent","Mozilla/5.0")
-                      c.setRequestProperty("Accept","application/json")
-                      c.setRequestProperty("Referer","https://www.tsetmc.com/")
-
-                      val code = c.responseCode
-                      val stream = if (code in 200..299) c.inputStream else c.errorStream
-                      val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
-
-                      if (code !in 200..299) {
-                          throw Exception("HTTP $code")
-                      }
-
-                      return JSONObject(body)
-                  } finally {
-                      c.disconnect()
-                  }
-              }
-
-              private fun number(q: JSONObject, key: String): Double {
-                  return q.optDouble(key,0.0)
-              }
-
-              private fun fmt(n: Double): String {
-                  return String.format(Locale.US,"%,.0f",n)
-              }
-
-              private fun loadPrice() {
-                  refresh.isEnabled = false
-                  status.text = "در حال دریافت اطلاعات وبشهر..."
-
-                  executor.execute {
-                      try {
-                          val data = getData()
-                          val q = data.optJSONObject("closingPriceInfo")
-                              ?: throw Exception("اطلاعات قیمت خالی است")
-
-                          val last = number(q,"pDrCotVal")
-                          val close = number(q,"pClosing")
-                          val yesterday = number(q,"priceYesterday")
-                          val volume = number(q,"qTotTran5J")
-                          val value = number(q,"qTotCap")
-
-                          if (last <= 0 || close <= 0) {
-                              throw Exception("قیمت معتبر نیست")
-                          }
-
-                          val change = if (yesterday > 0)
-                              ((close-yesterday)/yesterday)*100 else 0.0
-
-                          val date = q.optString("dEven","نامشخص")
-
-                          val text = """
-                              آخرین معامله: ${fmt(last)} ریال
-
-                              قیمت پایانی: ${fmt(close)} ریال
-
-                              تغییر قیمت: ${String.format(Locale.US,"%+.2f%%",change)}
-
-                              حجم معاملات: ${fmt(volume)} سهم
-
-                              ارزش معاملات: ${fmt(value/10)} تومان
-
-                              تاریخ تابلو: $date
-
-                              منبع: TSETMC
-                          """.trimIndent()
-
-                          runOnUiThread {
-                              result.text = text
-                              result.setTextColor(Color.rgb(48,204,143))
-                              status.text = "دریافت اطلاعات موفق | ${now()}"
-                              refresh.isEnabled = true
-                          }
-
-                      } catch (e: Exception) {
-                          runOnUiThread {
-                              result.text = "خطا در دریافت اطلاعات\n${e.javaClass.simpleName}\n${e.message}"
-                              result.setTextColor(Color.RED)
-                              status.text = "اتصال ناموفق"
-                              refresh.isEnabled = true
-                          }
-                      }
-                  }
-              }
-
-              private fun now(): String {
-                  return SimpleDateFormat(
-                      "yyyy/MM/dd HH:mm:ss", Locale.US
-                  ).format(Date())
-              }
-
-              override fun onDestroy() {
-                  executor.shutdownNow()
-                  super.onDestroy()
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
               }
           }
-          KOTLIN
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "Bourse-Ramezani"
+          include ':app'
+          EOF
+
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+          }
+
+          android {
+              namespace 'ir.bourse.ramezani'
+              compileSdk 35
+
+              defaultConfig {
+                  applicationId 'ir.bourse.ramezani'
+                  minSdk 23
+                  targetSdk 28
+                  versionCode 1
+                  versionName '1.0'
+              }
+
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <application
+                  android:label="بورس رمضانی"
+                  android:theme="@android:style/Theme.Material.NoActionBar"
+                  android:usesCleartextTraffic="true">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/ir/bourse/ramezani/MainActivity.java <<'EOF'
+          package ir.bourse.ramezani;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.graphics.Color;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.widget.*;
+          import org.json.JSONObject;
+          import java.net.*;
+          import java.text.*;
+          import java.util.*;
+          import java.util.concurrent.*;
+
+          public class MainActivity extends Activity {
+
+              TextView result, status;
+              Button refresh;
+              ExecutorService executor = Executors.newSingleThreadExecutor();
+
+              String api =
+                "https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973";
+
+              @Override
+              public void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  getWindow().setStatusBarColor(Color.rgb(13,23,39));
+                  getWindow().setNavigationBarColor(Color.rgb(13,23,39));
+                  screen();
+                  load();
+              }
+
+              void screen() {
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(1);
+                  root.setGravity(Gravity.CENTER_HORIZONTAL);
+                  root.setPadding(24,35,24,24);
+                  root.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+                  root.setBackgroundColor(Color.rgb(13,23,39));
+
+                  TextView title = new TextView(this);
+                  title.setText("بورس رمضانی");
+                  title.setTextSize(27);
+                  title.setTextColor(Color.WHITE);
+                  title.setGravity(Gravity.CENTER);
+                  root.addView(title);
+
+                  status = new TextView(this);
+                  status.setText("در حال اتصال به بازار...");
+                  status.setTextColor(Color.YELLOW);
+                  status.setTextSize(14);
+                  status.setPadding(0,30,0,20);
+                  root.addView(status);
+
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(1);
+                  card.setPadding(22,25,22,25);
+                  card.setBackgroundColor(Color.rgb(25,39,59));
+
+                  TextView symbol = new TextView(this);
+                  symbol.setText("نماد وبشهر");
+                  symbol.setTextSize(23);
+                  symbol.setTextColor(Color.WHITE);
+                  card.addView(symbol);
+
+                  result = new TextView(this);
+                  result.setText("در انتظار اطلاعات...");
+                  result.setTextSize(17);
+                  result.setTextColor(Color.WHITE);
+                  result.setPadding(0,25,0,10);
+                  card.addView(result);
+
+                  root.addView(card,
+                      new LinearLayout.LayoutParams(-1,-2));
+
+                  refresh = new Button(this);
+                  refresh.setText("به‌روزرسانی قیمت");
+                  refresh.setOnClickListener(v -> load());
+
+                  root.addView(refresh,
+                      new LinearLayout.LayoutParams(-1,-2));
+
+                  setContentView(root);
+              }
+
+              JSONObject getData() throws Exception {
+                  HttpURLConnection c =
+                      (HttpURLConnection)new URL(api).openConnection();
+
+                  try {
+                      c.setRequestMethod("GET");
+                      c.setConnectTimeout(20000);
+                      c.setReadTimeout(20000);
+                      c.setRequestProperty("User-Agent","Mozilla/5.0");
+                      c.setRequestProperty("Accept","application/json");
+                      c.setRequestProperty("Referer","https://www.tsetmc.com/");
+
+                      int code = c.getResponseCode();
+                      if (code != 200)
+                          throw new Exception("HTTP " + code);
+
+                      String body = new String(
+                          c.getInputStream().readAllBytes(),
+                          java.nio.charset.StandardCharsets.UTF_8
+                      );
+
+                      return new JSONObject(body);
+                  } finally {
+                      c.disconnect();
+                  }
+              }
+
+              String fmt(double n) {
+                  return String.format(Locale.US,"%,.0f",n);
+              }
+
+              void load() {
+                  refresh.setEnabled(false);
+                  status.setText("در حال دریافت قیمت وبشهر...");
+
+                  executor.execute(() -> {
+                      try {
+                          JSONObject data = getData();
+                          JSONObject q = data.optJSONObject("closingPriceInfo");
+
+                          if (q == null)
+                              throw new Exception("اطلاعات قیمت موجود نیست");
+
+                          double last = q.optDouble("pDrCotVal",0);
+                          double close = q.optDouble("pClosing",0);
+                          double yesterday = q.optDouble("priceYesterday",0);
+                          double volume = q.optDouble("qTotTran5J",0);
+                          double value = q.optDouble("qTotCap",0);
+
+                          if (last <= 0 || close <= 0)
+                              throw new Exception("قیمت نامعتبر است");
+
+                          double change = yesterday > 0
+                              ? (close-yesterday)*100/yesterday : 0;
+
+                          String output =
+                              "آخرین معامله: " + fmt(last) + " ریال\n\n" +
+                              "قیمت پایانی: " + fmt(close) + " ریال\n\n" +
+                              "تغییر: " + String.format(Locale.US,"%+.2f%%",change) + "\n\n" +
+                              "حجم معاملات: " + fmt(volume) + "\n\n" +
+                              "ارزش معاملات: " + fmt(value/10) + " تومان\n\n" +
+                              "منبع: TSETMC";
+
+                          runOnUiThread(() -> {
+                              result.setText(output);
+                              result.setTextColor(Color.rgb(48,204,143));
+                              status.setText("دریافت موفق | " +
+                                  new SimpleDateFormat("HH:mm:ss",Locale.US)
+                                  .format(new Date()));
+                              refresh.setEnabled(true);
+                          });
+
+                      } catch (Exception e) {
+                          runOnUiThread(() -> {
+                              result.setText("خطا در دریافت اطلاعات:\n" + e.getMessage());
+                              result.setTextColor(Color.RED);
+                              status.setText("اتصال ناموفق");
+                              refresh.setEnabled(true);
+                          });
+                      }
+                  });
+              }
+
+              @Override
+              protected void onDestroy() {
+                  executor.shutdownNow();
+                  super.onDestroy();
+              }
+          }
+          EOF
 
       - name: Build APK
         run: |
-          cd "$PROJECT_DIR"
-          gradle assembleDebug --no-daemon
+          gradle assembleDebug --no-daemon --stacktrace
 
       - name: Verify APK
         run: |
-          APK="$PROJECT_DIR/app/build/outputs/apk/debug/app-debug.apk"
+          APK="app/build/outputs/apk/debug/app-debug.apk"
 
           test -f "$APK"
 
@@ -349,12 +294,11 @@ jobs:
           fi
 
           unzip -l "$APK" | grep "classes.dex"
-
           echo "APK verification passed"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Bourse-Ramezani-APK
-          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
