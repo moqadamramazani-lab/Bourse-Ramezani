@@ -45,6 +45,43 @@ jobs:
           echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project: $PROJECT_DIR"
 
+      - name: Test Webshahr Price API
+        continue-on-error: true
+        run: |
+          URL="https://cdn.tsetmc.com/api/ClosingPrice/GetClosingPriceInfo/13937270451301973"
+          HTTP_CODE=$(curl -L --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 35 -sS \
+            -H "User-Agent: Mozilla/5.0" \
+            -H "Accept: application/json, text/plain, */*" \
+            -H "Referer: https://www.tsetmc.com/" \
+            -o tsetmc_response.json -w "%{http_code}" "$URL") || HTTP_CODE="CURL_OR_NETWORK_ERROR"
+
+          echo "TSETMC HTTP status: $HTTP_CODE"
+          HTTP_CODE="$HTTP_CODE" python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+
+          path = Path("tsetmc_response.json")
+          body = path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+          print("HTTP STATUS:", os.environ.get("HTTP_CODE", "unknown"))
+          try:
+              data = json.loads(body)
+              print("ROOT KEYS:", list(data.keys()) if isinstance(data, dict) else type(data).__name__)
+              quote = data.get("closingPriceInfo", {}) if isinstance(data, dict) else {}
+              if isinstance(quote, dict) and quote:
+                  print("LAST PRICE (pDrCotVal):", quote.get("pDrCotVal", "missing"))
+                  print("CLOSING PRICE (pClosing):", quote.get("pClosing", "missing"))
+                  print("YESTERDAY (priceYesterday):", quote.get("priceYesterday", "missing"))
+                  print("DATE (dEven):", quote.get("dEven", "missing"))
+                  print("VOLUME (qTotTran5J):", quote.get("qTotTran5J", "missing"))
+                  print("VALUE (qTotCap):", quote.get("qTotCap", "missing"))
+              else:
+                  print("closingPriceInfo object missing or empty.")
+                  print("RESPONSE PREVIEW:", json.dumps(data, ensure_ascii=False)[:3000])
+          except Exception as exc:
+              print("JSON PARSE ERROR:", repr(exc))
+              print("RESPONSE PREVIEW:", body[:3000] if body else "<empty response>")
+          PY
+
       - name: Configure Internet Permission
         run: |
           python3 - <<'PY'
