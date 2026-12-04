@@ -1,4 +1,80 @@
 
+name: Build Bourse Ramezani APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract project
+        run: |
+          ZIP_FILE=$(find . -type f \( \
+            -name 'Bourse-Ramezani-Android-Project.zip' -o \
+            -name 'Bourse-Ramezani-Android-Starter*.zip' \
+          \) | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Project ZIP not found!"
+            exit 1
+          fi
+
+          echo "Found project: $ZIP_FILE"
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+      - name: Locate project
+        run: |
+          PROJECT_DIR=$(find extracted -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Gradle project not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Project: $PROJECT_DIR"
+
+      - name: Fix Java Kotlin Compatibility
+        run: |
+          cd "$PROJECT_DIR"
+          cat >> app/build.gradle <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
       - name: Create Bourse Dashboard
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
@@ -23,7 +99,6 @@
               private val green = Color.rgb(47, 205, 145)
               private val white = Color.WHITE
               private val muted = Color.rgb(155, 171, 190)
-              private val red = Color.rgb(240, 105, 105)
 
               private fun dp(v: Int): Int =
                   (v * resources.displayMetrics.density).toInt()
@@ -97,12 +172,14 @@
                       orientation = LinearLayout.HORIZONTAL
                       gravity = Gravity.CENTER_VERTICAL
                   }
+
                   val brand = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                   }
                   brand.addView(text("بورس رمضانی", 23f, green, true))
                   brand.addView(text("دستیار هوشمند بازار سرمایه", 11f, muted))
                   header.addView(brand, LinearLayout.LayoutParams(0, dp(55), 1f))
+
                   val status = TextView(this).apply {
                       text = "● آزمایشی"
                       textSize = 11f
@@ -149,9 +226,11 @@
 
                   addSection(page, "روند بازار", "نمودار نمایشی")
                   addGap(page, 8)
+
                   val chart = card()
                   chart.addView(text("نمای کلی حرکت بازار", 13f, muted))
                   addGap(chart, 8)
+
                   chart.addView(object : View(this) {
                       private val linePaint = Paint(3).apply {
                           color = green
@@ -167,42 +246,53 @@
                           color = Color.rgb(51, 66, 83)
                           strokeWidth = dp(1).toFloat()
                       }
+
                       override fun onDraw(canvas: Canvas) {
                           super.onDraw(canvas)
                           val w = width.toFloat()
                           val h = height.toFloat()
+
                           for (i in 1..3) {
                               val y = h * i / 4
                               canvas.drawLine(0f, y, w, y, gridPaint)
                           }
+
                           val points = floatArrayOf(
                               0.00f,0.72f, 0.12f,0.61f, 0.23f,0.68f,
                               0.34f,0.40f, 0.46f,0.49f, 0.58f,0.29f,
                               0.69f,0.43f, 0.81f,0.21f, 0.91f,0.30f,
                               1.00f,0.12f
                           )
+
                           val path = Path()
                           for (i in points.indices step 2) {
                               val x = points[i] * w
                               val y = points[i + 1] * h
-                              if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                              if (i == 0) path.moveTo(x, y)
+                              else path.lineTo(x, y)
                           }
+
                           val area = Path(path)
                           area.lineTo(w, h)
                           area.lineTo(0f, h)
                           area.close()
+
                           canvas.drawPath(area, fillPaint)
                           canvas.drawPath(path, linePaint)
                       }
                   }, LinearLayout.LayoutParams(-1, dp(115)))
+
+                  page.addView(chart)
                   addGap(page, 18)
 
                   addSection(page, "جریان نقدینگی", "تحلیل پول حقیقی")
                   addGap(page, 8)
+
                   val cash = card()
                   cash.addView(text("ورود و خروج پول حقیقی", 14f, white, true))
                   addGap(cash, 9)
                   cash.addView(text("پس از اتصال به داده‌های بازار نمایش داده می‌شود", 11f, muted))
+                  page.addView(cash)
                   addGap(page, 18)
 
                   addSection(page, "فرصت‌های برتر", "اسکنر بازار")
@@ -215,12 +305,14 @@
                           setPadding(dp(13), dp(11), dp(13), dp(11))
                           background = shape(panel)
                       }
+
                       val info = LinearLayout(this).apply {
                           orientation = LinearLayout.VERTICAL
                       }
                       info.addView(text(symbol, 15f, white, true))
                       info.addView(text(description, 10f, muted))
                       row.addView(info, LinearLayout.LayoutParams(0, dp(48), 1f))
+
                       val badge = TextView(this).apply {
                           text = score
                           textSize = 11f
@@ -239,6 +331,7 @@
 
                   addSection(page, "تحلیل میان‌مدت", "ابزار تحلیل")
                   addGap(page, 8)
+
                   val analysis = card()
                   analysis.addView(text("نمودار قیمت، حجم، حمایت و مقاومت", 13f, white))
                   addGap(analysis, 5)
@@ -272,8 +365,21 @@
                       }
                       nav.addView(item, LinearLayout.LayoutParams(0, dp(42), 1f))
                   }
+
                   root.addView(nav)
                   setContentView(root)
               }
           }
           KOTLIN
+
+      - name: Build APK
+        run: |
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Bourse-Ramezani-APK
+          path: extracted/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
