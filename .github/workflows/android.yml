@@ -1,4 +1,78 @@
 
+name: Build Bourse Ramezani APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Extract project
+        run: |
+          ZIP_FILE=$(find . -type f \( \
+            -name 'Bourse-Ramezani-Android-Project.zip' -o \
+            -name 'Bourse-Ramezani-Android-Starter*.zip' \
+          \) | head -n 1)
+
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Project ZIP not found!"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+      - name: Locate project
+        run: |
+          PROJECT_DIR=$(find extracted -type f \
+            \( -name settings.gradle -o -name settings.gradle.kts \) \
+            -printf '%h\n' | head -n 1)
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "Gradle project not found!"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Fix Java Kotlin Compatibility
+        run: |
+          cd "$PROJECT_DIR"
+          cat >> app/build.gradle <<'EOF'
+
+          android {
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+
+          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+          EOF
+
       - name: Create Bourse Dashboard
         run: |
           mkdir -p "$PROJECT_DIR/app/src/main/java/ir/bourse/ramezani"
@@ -54,35 +128,28 @@
                           setPadding(18, 18, 18, 18)
                           setBackgroundColor(panel)
                           gravity = Gravity.RIGHT
-                      }, LinearLayout.LayoutParams(
-                          -1, -2
-                      ).apply { bottomMargin = 12 })
+                      }, LinearLayout.LayoutParams(-1, -2).apply {
+                          bottomMargin = 12
+                      })
                   }
 
                   title("بورس رمضانی", 25f, green)
                   title("دستیار هوشمند بازار سرمایه ایران", 13f, muted)
-
                   title("وضعیت بازار", 19f)
                   card("شاخص کل\nدر انتظار اتصال به داده‌های بازار")
                   card("شاخص هم‌وزن\nدر انتظار دریافت اطلاعات")
-                  
                   title("دیده‌بان بازار", 19f)
                   card("اسکنر فرصت‌های معاملاتی\nشناسایی نمادهای دارای ورود پول حقیقی")
-                  
                   title("جریان نقدینگی", 19f)
                   card("ورود و خروج پول حقیقی\nقدرت خریدار و فروشنده\nارزیابی روند نقدینگی")
-                  
                   title("نماد منتخب", 19f)
                   card("وبشهر\nقابلیت افزودن، حذف و انتخاب نمادهای دیگر")
-                  
                   title("فرصت‌های خرید", 19f)
                   card("رتبه‌بندی نمادها\nمحدوده ورود احتمالی\nحد ضرر و اهداف قیمتی")
-                  
                   title("تحلیل تکنیکال", 19f)
                   card("نمودار قیمت و حجم\nحمایت و مقاومت\nتحلیل روند میان‌مدت")
-                  
                   title("نسخه آزمایشی ۲٫۰", 12f, muted)
-                  title("توجه: اطلاعات این نسخه هنوز آزمایشی است و قیمت زنده نمایش داده نمی‌شود.", 11f, muted)
+                  title("اطلاعات این نسخه هنوز آزمایشی است و قیمت زنده نمایش داده نمی‌شود.", 11f, muted)
 
                   scroll.addView(page)
                   root.addView(scroll)
@@ -90,91 +157,6 @@
               }
           }
           KOTLIN
-
-name: Build Bourse Ramezani APK
-
-on:
-  push:
-    branches:
-      - main
-  workflow_dispatch:
-
-jobs:
-  build:
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.9'
-      - name: Inspect ZIP files
-        run: |
-          echo "=== ZIP FILES ==="
-          find . -type f -name '*.zip' -printf '%p (%s bytes)\n'
-
-          while IFS= read -r f; do
-            echo "=== CONTENTS: $f ==="
-            unzip -l "$f" | head -n 35
-          done < <(find . -type f -name '*.zip' | sort)
-      - name: Extract project
-        run: |
-          ZIP_FILE=$(find . -type f \( \
-            -name 'Bourse-Ramezani-Android-Project.zip' -o \
-            -name 'Bourse-Ramezani-Android-Starter*.zip' \
-          \) | head -n 1)
-
-          if [ -z "$ZIP_FILE" ]; then
-            echo "Project ZIP not found!"
-            exit 1
-          fi
-
-          echo "Found: $ZIP_FILE"
-          mkdir -p extracted
-          unzip -q "$ZIP_FILE" -d extracted
-
-      - name: Locate project
-        run: |
-          PROJECT_DIR=$(find extracted -type f \
-            \( -name settings.gradle -o -name settings.gradle.kts \) \
-            -printf '%h\n' | head -n 1)
-
-          if [ -z "$PROJECT_DIR" ]; then
-            echo "Gradle project not found!"
-            find extracted -maxdepth 4 -type f
-            exit 1
-          fi
-
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
-          echo "Project: $PROJECT_DIR"
-
-      - name: Fix Java Kotlin Compatibility
-        run: |
-          cd "$PROJECT_DIR"
-          cat >> app/build.gradle <<'EOF'
-
-          android {
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-          }
-
-          tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-              kotlinOptions {
-                  jvmTarget = "17"
-              }
-          }
-          EOF
 
       - name: Build APK
         run: |
